@@ -605,7 +605,9 @@ object OfflineCommandParser {
     private fun parseLaunchAppCommand(trimmed: String, lower: String): OfflineCommand? {
         val hasLaunchAction = lower.containsAny(
             "open", "launch", "start", "run", "play",
-            "ओपन", "खोल", "चालू", "शुरू", "चला", "ऑन", "kholo", "kholiye", "chalu", "chalao",
+            "ओपन", "खोल", "चालू", "शुरू", "चला", "ऑन", "स्टार्ट",
+            "khol", "kholo", "kholna", "kholiye", "khol do", "chalu", "chalao", "chala do",
+            "start karo", "on karo", "open karo", "open kar do",
         )
 
         if (lower.containsAny("youtube music", "यूट्यूब म्यूजिक", "यूट्यूब म्यूज़िक", "yt music")) {
@@ -627,7 +629,7 @@ object OfflineCommandParser {
         }
 
         val targetMappings: List<Pair<LaunchAppTarget, List<String>>> = listOf(
-            LaunchAppTarget.CAMERA to listOf("camera", "कैमरा", "कमरा"),
+            LaunchAppTarget.CAMERA to listOf("camera", "कैमरा"),
             LaunchAppTarget.MAPS to listOf("google maps", "maps", "मैप्स", "गूगल मैप", "नक्शा"),
             LaunchAppTarget.WHATSAPP to listOf("whatsapp", "whats app", "व्हाट्सएप", "व्हाट्सऐप", "वाट्सएप", "वॉट्सएप"),
             LaunchAppTarget.INSTAGRAM to listOf("instagram", "insta", "इंस्टाग्राम", "इंस्टा"),
@@ -666,7 +668,11 @@ object OfflineCommandParser {
             LaunchAppTarget.CALENDAR to listOf("calendar", "कैलेंडर"),
             LaunchAppTarget.DISPLAY_SETTINGS to listOf("display settings", "brightness settings", "डिस्प्ले सेटिंग", "ब्राइटनेस सेटिंग"),
             LaunchAppTarget.LOCATION_SETTINGS to listOf("location settings", "gps settings", "लोकेशन सेटिंग"),
-            LaunchAppTarget.SETTINGS to listOf("device settings", "phone settings", "system settings", "open settings", "settings", "सेटिंग्स", "सेटिंग"),
+            LaunchAppTarget.SETTINGS to listOf(
+                "android settings", "device settings", "phone settings", "mobile settings",
+                "system settings", "open settings", "settings", "setting",
+                "मोबाइल सेटिंग", "फोन सेटिंग", "फ़ोन सेटिंग", "सेटिंग्स", "सेटिंग",
+            ),
             LaunchAppTarget.CHATGPT to listOf("chatgpt", "chat gpt", "चैटजीपीटी", "चैट जीपीटी"),
             LaunchAppTarget.GROQ to listOf("groq", "ग्रॉक", "ग्रोक"),
             LaunchAppTarget.ELEVENLABS to listOf("elevenlabs", "eleven labs", "इलेवनलैब्स", "इलेवन लैब्स"),
@@ -674,7 +680,7 @@ object OfflineCommandParser {
         )
 
         for ((target, keywords) in targetMappings) {
-            if (keywords.any { lower.contains(it) }) {
+            if (keywords.any { lower.containsWordOrPhrase(it) }) {
                 val exactMatch = keywords.any { lower == it }
                 if (hasLaunchAction || exactMatch) {
                     val query = if (target == LaunchAppTarget.MAPS) {
@@ -685,6 +691,11 @@ object OfflineCommandParser {
                     return OfflineCommand.LaunchApp(target = target, searchQuery = query)
                 }
             }
+        }
+
+        // Common Hindi ASR typo: "कमरा" for "कैमरा", only when paired with an explicit launch verb
+        if (hasLaunchAction && lower.containsWordOrPhrase("कमरा")) {
+            return OfflineCommand.LaunchApp(target = LaunchAppTarget.CAMERA)
         }
 
         // Dynamic fallback for ANY other app name explicitly asked to launch (e.g., "Truecaller ओपन करें", "Open Zoom")
@@ -839,4 +850,11 @@ object OfflineCommandParser {
 
     private fun String.containsAny(vararg needles: String): Boolean =
         needles.any { this.contains(it) }
+
+    private fun String.containsWordOrPhrase(phrase: String): Boolean {
+        val escaped = Regex.escape(phrase)
+        // Use Unicode letter/mark/digit boundaries so Devanagari matras and English words match accurately.
+        val regex = Regex("(?<![\\p{L}\\p{M}\\p{N}])$escaped(?![\\p{L}\\p{M}\\p{N}])")
+        return regex.containsMatchIn(this)
+    }
 }

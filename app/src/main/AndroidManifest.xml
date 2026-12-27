@@ -45,6 +45,9 @@
         <package android:name="com.apple.android.music" />
         <package android:name="com.google.android.apps.photos" />
         <package android:name="com.facebook.katana" />
+        <package android:name="com.facebook.lite" />
+        <package android:name="com.instagram.lite" />
+        <package android:name="com.chrome.beta" />
         <package android:name="com.snapchat.android" />
         <package android:name="com.twitter.android" />
         <package android:name="com.linkedin.android" />
@@ -61,9 +64,31 @@
         <package android:name="com.ubercab" />
         <package android:name="com.olacabs.customer" />
         <package android:name="com.google.android.apps.nbu.files" />
+        <package android:name="com.google.android.calculator" />
+        <package android:name="com.google.android.deskclock" />
+        <package android:name="com.google.android.calendar" />
+        <package android:name="com.google.android.dialer" />
+        <package android:name="com.google.android.apps.messaging" />
+        <package android:name="com.google.android.contacts" />
+        <package android:name="com.sec.android.app.camera" />
+        <package android:name="com.sec.android.gallery3d" />
+        <package android:name="com.sec.android.app.popupcalculator" />
+        <package android:name="com.android.settings" />
+        <package android:name="com.android.camera" />
+        <package android:name="com.android.camera2" />
+        <package android:name="com.android.deskclock" />
+        <package android:name="com.miui.calculator" />
+        <package android:name="com.miui.gallery" />
         <package android:name="com.openai.chatgpt" />
         <package android:name="io.elevenlabs.coreapp" />
         <package android:name="tech.butterfly.app" />
+        <intent>
+            <action android:name="android.intent.action.MAIN" />
+            <category android:name="android.intent.category.LAUNCHER" />
+        </intent>
+        <intent>
+            <action android:name="android.settings.IGNORE_BATTERY_OPTIMIZATION_SETTINGS" />
+        </intent>
         <intent>
             <action android:name="android.speech.RecognitionService" />
         </intent>

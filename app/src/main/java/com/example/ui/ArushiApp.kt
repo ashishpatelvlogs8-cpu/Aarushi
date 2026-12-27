@@ -64,6 +64,11 @@ import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
+import androidx.lifecycle.viewmodel.initializer
+import androidx.lifecycle.viewmodel.viewModelFactory
+import com.google.firebase.Firebase
+import com.google.firebase.auth.FirebaseAuth
+import com.google.firebase.auth.auth
 import androidx.navigation.NavDestination.Companion.hierarchy
 import androidx.navigation.NavGraph.Companion.findStartDestination
 import androidx.navigation.compose.NavHost
@@ -78,9 +83,11 @@ import com.example.ui.components.PlayUpdateReadyBanner
 import com.example.ui.components.UpdateAvailableDialog
 import com.example.ui.components.VoiceBiometricEnrollSheet
 import com.example.ui.components.VoiceBiometricVerifySheet
+import com.example.ui.screens.AccountProfileScreen
 import com.example.ui.screens.AdminUpdateScreen
 import com.example.ui.screens.AnalyticsScreen
 import com.example.ui.screens.AssistantSettingsScreen
+import com.example.ui.screens.AuthScreen
 import com.example.ui.screens.CreativeStudioScreen
 import com.example.ui.screens.HelpSupportScreen
 import com.example.ui.screens.HudScreen
@@ -90,6 +97,7 @@ import com.example.ui.screens.RoutinesScreen
 import com.example.ui.screens.SecuritySettingsScreen
 import com.example.BuildConfig
 import com.example.ui.screens.SystemsScreen
+import com.example.ui.screens.VoiceRoomsScreen
 import com.example.ui.theme.ArushiTheme
 import com.example.ui.theme.LocalHudAccents
 import com.example.ui.components.VerifiedUpdateChooserDialog
@@ -116,6 +124,8 @@ const val ROUTE_PRIVACY = "privacy"
 const val ROUTE_HELP = "help"
 const val ROUTE_ADMIN_UPDATES = "admin_updates"
 const val ROUTE_ASSISTANT_SETTINGS = "assistant_settings"
+const val ROUTE_ACCOUNT = "account"
+const val ROUTE_VOICE_ROOMS = "voice_rooms"
 
 private data class NavTab(
     val route: String,
@@ -254,7 +264,8 @@ fun ArushiApp(
     }
 
     LaunchedEffect(hasMicPermission) {
-        viewModel.updateVoiceEnvironment(inForeground = true, hasMicPermission = hasMicPermission)
+        val isResumed = lifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)
+        viewModel.updateVoiceEnvironment(inForeground = isResumed, hasMicPermission = hasMicPermission)
     }
 
     DisposableEffect(lifecycleOwner) {
@@ -472,6 +483,17 @@ fun ArushiApp(
     }
     val localizedConfiguration = localizedContext.resources.configuration
 
+    var currentUser by remember { mutableStateOf(Firebase.auth.currentUser) }
+    var showPreAuthPrivacy by remember { mutableStateOf(false) }
+
+    DisposableEffect(Unit) {
+        val listener = FirebaseAuth.AuthStateListener { auth ->
+            currentUser = auth.currentUser
+        }
+        Firebase.auth.addAuthStateListener(listener)
+        onDispose { Firebase.auth.removeAuthStateListener(listener) }
+    }
+
     CompositionLocalProvider(
         LocalContext provides localizedContext,
         LocalConfiguration provides localizedConfiguration,
@@ -480,6 +502,33 @@ fun ArushiApp(
             darkTheme = uiState.preferences.darkHudTheme,
             hudTheme = uiState.preferences.hudTheme,
         ) {
+            if (currentUser == null) {
+                if (showPreAuthPrivacy) {
+                    PrivacyPolicyScreen(
+                        appLanguage = uiState.preferences.appLanguage,
+                        onBack = { showPreAuthPrivacy = false },
+                        onOpenHelpSupport = { showPreAuthPrivacy = false },
+                    )
+                } else {
+                    AuthScreen(
+                        onAuthSuccess = { currentUser = Firebase.auth.currentUser },
+                        onOpenPrivacyPolicy = { showPreAuthPrivacy = true },
+                    )
+                }
+            } else {
+            val signedInUid = currentUser!!.uid
+            androidx.compose.runtime.key(signedInUid) {
+            val cloudViewModel: CloudAccountViewModel = viewModel(
+                key = signedInUid,
+                factory = viewModelFactory {
+                    initializer { CloudAccountViewModel.create(context.applicationContext, signedInUid) }
+                },
+            )
+            val cloudProfileState by cloudViewModel.profileState.collectAsStateWithLifecycle()
+            val openRoomsState by cloudViewModel.openRoomsState.collectAsStateWithLifecycle()
+            val participantsState by cloudViewModel.activeParticipantsState.collectAsStateWithLifecycle()
+            val cloudActionState by cloudViewModel.actionState.collectAsStateWithLifecycle()
+
             BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
             val useNavigationRail = maxWidth >= 840.dp
             val showNavChrome = currentDestination?.route !in setOf(
@@ -488,6 +537,8 @@ fun ArushiApp(
                 ROUTE_HELP,
                 ROUTE_ADMIN_UPDATES,
                 ROUTE_ASSISTANT_SETTINGS,
+                ROUTE_ACCOUNT,
+                ROUTE_VOICE_ROOMS,
             )
 
             Scaffold(
@@ -805,6 +856,16 @@ fun ArushiApp(
                                         launchSingleTop = true
                                     }
                                 },
+                                onOpenAccountProfile = {
+                                    navController.navigate(ROUTE_ACCOUNT) {
+                                        launchSingleTop = true
+                                    }
+                                },
+                                onOpenVoiceRooms = {
+                                    navController.navigate(ROUTE_VOICE_ROOMS) {
+                                        launchSingleTop = true
+                                    }
+                                },
                                 onOpenPrivacyPolicy = {
                                     navController.navigate(ROUTE_PRIVACY) {
                                         launchSingleTop = true
@@ -934,6 +995,37 @@ fun ArushiApp(
                                 onTestVoice = viewModel::testVoice,
                             )
                         }
+
+                        composable(ROUTE_ACCOUNT) {
+                            AccountProfileScreen(
+                                profileState = cloudProfileState,
+                                actionState = cloudActionState,
+                                onSaveProfile = cloudViewModel::updateProfile,
+                                onVerifyAccessKey = cloudViewModel::verifyAccessKey,
+                                onOpenVoiceRooms = {
+                                    navController.navigate(ROUTE_VOICE_ROOMS) {
+                                        launchSingleTop = true
+                                    }
+                                },
+                                onBack = { navController.popBackStack() },
+                            )
+                        }
+
+                        composable(ROUTE_VOICE_ROOMS) {
+                            VoiceRoomsScreen(
+                                currentUserId = signedInUid,
+                                openRoomsState = openRoomsState,
+                                participantsState = participantsState,
+                                actionState = cloudActionState,
+                                onCreateRoom = cloudViewModel::createRoom,
+                                onJoinRoom = cloudViewModel::joinRoom,
+                                onJoinByCode = cloudViewModel::joinRoomByCode,
+                                onSetMicMuted = cloudViewModel::setMicMuted,
+                                onLeaveRoom = cloudViewModel::leaveActiveRoom,
+                                onCloseRoom = cloudViewModel::closeActiveRoom,
+                                onBack = { navController.popBackStack() },
+                            )
+                        }
                     }
                 }
             }
@@ -1045,6 +1137,8 @@ fun ArushiApp(
                 )
             }
         }
+            }
+            }
     }
     }
 }

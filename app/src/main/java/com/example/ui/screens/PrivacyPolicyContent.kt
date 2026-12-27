@@ -35,7 +35,7 @@ object PrivacyPolicyContent {
     private val hindiDocument = PrivacyPolicyDocument(
         headerTitle = "PRIVACY POLICY",
         appSubtitle = "आरुसी (AARUSHI) – Smart Voice Assistant Application",
-        lastUpdatedLabel = "अंतिम अपडेट: 12 दिसंबर 2026",
+        lastUpdatedLabel = "अंतिम अपडेट: 27 दिसंबर 2026",
         sections = listOf(
             PrivacyPolicySection(
                 number = 1,
@@ -99,6 +99,38 @@ object PrivacyPolicyContent {
             ),
             PrivacyPolicySection(
                 number = 7,
+                title = "कॉन्टैक्ट्स की गोपनीयता (Contacts Privacy)",
+                paragraphs = listOf(
+                    "यह ऐप आपके कॉन्टैक्ट्स को केवल आपके फोन पर पढ़ता है, ताकि किसी व्यक्ति के नाम को उसके मोबाइल नंबर में बदला जा सके।",
+                    "आपकी पूरी कॉन्टैक्ट लिस्ट कभी भी सर्वर पर अपलोड नहीं की जाती।",
+                ),
+            ),
+            PrivacyPolicySection(
+                number = 8,
+                title = "Full Edition और Play Edition (Editions & Access Key)",
+                paragraphs = listOf(
+                    "Aarushi के Full Edition में, जब आप अनुमति देते हैं, तब यह आपकी स्क्रीन को पढ़ सकता है और उस पर कार्रवाई कर सकता है। इसके अलावा, खरीदी गई Access Key (एक्सेस कुंजी) को हमारे डेटाबेस से सत्यापित कर सकता है।",
+                    "जबकि Play Edition में ये दोनों सुविधाएँ उपलब्ध नहीं हैं।",
+                ),
+            ),
+            PrivacyPolicySection(
+                number = 9,
+                title = "निःशुल्क अकाउंट और प्रोफ़ाइल जानकारी (Account & Profile)",
+                paragraphs = listOf(
+                    "अब Aarushi का उपयोग करने के लिए एक निःशुल्क अकाउंट बनाना आवश्यक है (ईमेल या Google अकाउंट के माध्यम से), ताकि आप Voice Rooms का उपयोग कर सकें।",
+                    "इस अकाउंट के माध्यम से आपका नाम, यूज़रनेम और प्रोफ़ाइल फोटो हमारे सर्वर पर सुरक्षित रखे जाते हैं।",
+                ),
+            ),
+            PrivacyPolicySection(
+                number = 10,
+                title = "Voice Rooms और लाइव ऑडियो (No Audio Recording)",
+                paragraphs = listOf(
+                    "Voice Rooms एक ऐसी सुविधा है, जिसमें आप अपने दोस्तों के साथ लाइव ग्रुप ऑडियो बातचीत कर सकते हैं।",
+                    "Voice Rooms में आपकी आवाज़ लाइव रूप से उस रूम में मौजूद लोगों तक पहुँचाई जाती है। हम इस ऑडियो को रिकॉर्ड नहीं करते हैं।",
+                ),
+            ),
+            PrivacyPolicySection(
+                number = 11,
                 title = "व्यक्तिगत जानकारी की सुरक्षा (Data Security)",
                 paragraphs = listOf(
                     "हम उपयोगकर्ताओं की गोपनीयता का सम्मान करते हैं।",
@@ -107,7 +139,7 @@ object PrivacyPolicyContent {
                 ),
             ),
             PrivacyPolicySection(
-                number = 8,
+                number = 12,
                 title = "Help Me और सहायता सेवा (Help & Support)",
                 paragraphs = listOf(
                     "यदि उपयोगकर्ता को आरुसी ऐप चलाने में कोई परेशानी होती है, तो वह ऐप के Help Me सेक्शन में जाकर अपनी समस्या लिख सकता है।",
@@ -121,7 +153,7 @@ object PrivacyPolicyContent {
                 ),
             ),
             PrivacyPolicySection(
-                number = 9,
+                number = 13,
                 title = "उपयोगकर्ता के अधिकार (User Rights)",
                 paragraphs = listOf(
                     "उपयोगकर्ता को निम्नलिखित अधिकार प्राप्त हैं:",
@@ -135,14 +167,14 @@ object PrivacyPolicyContent {
                 ),
             ),
             PrivacyPolicySection(
-                number = 10,
+                number = 14,
                 title = "बच्चों की गोपनीयता (Children's Privacy)",
                 paragraphs = listOf(
                     "आरुसी ऐप उपयोगकर्ताओं की गोपनीयता का सम्मान करता है। बच्चों की व्यक्तिगत जानकारी का संग्रह या उपयोग लागू कानूनों और आवश्यक अभिभावकीय सहमति के अनुसार होना चाहिए।",
                 ),
             ),
             PrivacyPolicySection(
-                number = 11,
+                number = 15,
                 title = "Privacy Policy में बदलाव (Policy Updates)",
                 paragraphs = listOf(
                     "आरुसी ऐप की सुविधाओं और सुरक्षा में बदलाव होने पर इस Privacy Policy को अपडेट किया जा सकता है।",
@@ -150,7 +182,7 @@ object PrivacyPolicyContent {
                 ),
             ),
             PrivacyPolicySection(
-                number = 12,
+                number = 16,
                 title = "संपर्क करें (Contact Us)",
                 paragraphs = listOf(
                     "आरुसी ऐप से संबंधित किसी भी समस्या, सुझाव या गोपनीयता से जुड़े सवाल के लिए ऐप डेवलपर से संपर्क कर सकते हैं।",
@@ -171,7 +203,7 @@ object PrivacyPolicyContent {
     private val englishDocument = PrivacyPolicyDocument(
         headerTitle = "PRIVACY POLICY",
         appSubtitle = "AARUSHI – Smart Voice Assistant Application",
-        lastUpdatedLabel = "Last Updated: December 12, 2026",
+        lastUpdatedLabel = "Last Updated: December 27, 2026",
         sections = listOf(
             PrivacyPolicySection(
                 number = 1,
@@ -234,6 +266,38 @@ object PrivacyPolicyContent {
             ),
             PrivacyPolicySection(
                 number = 7,
+                title = "Contacts Privacy (On-Device Only)",
+                paragraphs = listOf(
+                    "This app reads your contacts strictly on your phone solely to resolve a person's name into their mobile number.",
+                    "Your full contact list is never uploaded to any server.",
+                ),
+            ),
+            PrivacyPolicySection(
+                number = 8,
+                title = "Full Edition vs. Play Edition & Access Key",
+                paragraphs = listOf(
+                    "In the Full Edition of Aarushi, when you grant permission, the app can read your screen and perform actions on it, and it can verify a purchased Access Key against our database.",
+                    "In the Play Edition, neither of these two features is available.",
+                ),
+            ),
+            PrivacyPolicySection(
+                number = 9,
+                title = "Free Account & Profile Data",
+                paragraphs = listOf(
+                    "A free account (via Google or Email sign-in) is now required to use Aarushi so that you can access Voice Rooms.",
+                    "Through this account, your display name, username, and profile photo are stored securely on our server.",
+                ),
+            ),
+            PrivacyPolicySection(
+                number = 10,
+                title = "Voice Rooms & Live Audio (Not Recorded)",
+                paragraphs = listOf(
+                    "Voice Rooms allow you to have live group audio conversations with your friends.",
+                    "Your voice is transmitted live only to participants in that room. We do not record this audio.",
+                ),
+            ),
+            PrivacyPolicySection(
+                number = 11,
                 title = "Data Security",
                 paragraphs = listOf(
                     "We respect user privacy.",
@@ -242,7 +306,7 @@ object PrivacyPolicyContent {
                 ),
             ),
             PrivacyPolicySection(
-                number = 8,
+                number = 12,
                 title = "Help Me & Support",
                 paragraphs = listOf(
                     "If you face any difficulty using Aarushi, you can open the Help Me section inside the app to write your issue or query.",
@@ -256,7 +320,7 @@ object PrivacyPolicyContent {
                 ),
             ),
             PrivacyPolicySection(
-                number = 9,
+                number = 13,
                 title = "User Rights",
                 paragraphs = listOf(
                     "Users have the right to:",
@@ -270,14 +334,14 @@ object PrivacyPolicyContent {
                 ),
             ),
             PrivacyPolicySection(
-                number = 10,
+                number = 14,
                 title = "Children's Privacy",
                 paragraphs = listOf(
                     "Aarushi respects the privacy of all users. Collection or use of children's personal information must comply with applicable laws and required parental consent.",
                 ),
             ),
             PrivacyPolicySection(
-                number = 11,
+                number = 15,
                 title = "Policy Updates",
                 paragraphs = listOf(
                     "This Privacy Policy may be updated when Aarushi's features or security practices change.",
@@ -285,7 +349,7 @@ object PrivacyPolicyContent {
                 ),
             ),
             PrivacyPolicySection(
-                number = 12,
+                number = 16,
                 title = "Contact Us",
                 paragraphs = listOf(
                     "For any issues, feedback, or privacy questions regarding Aarushi, you may contact the app developer directly:",

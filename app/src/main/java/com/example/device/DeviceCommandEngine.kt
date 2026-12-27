@@ -22,12 +22,15 @@ import android.provider.MediaStore
 import android.provider.Settings
 import android.speech.SpeechRecognizer
 import android.telecom.TelecomManager
+import android.util.Log
 import com.example.data.local.ArushiLocalRepository
 import com.example.data.preferences.AppLanguage
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 import kotlin.math.roundToInt
+
+private const val DEVICE_ENGINE_TAG = "DeviceCommandEngine"
 
 data class DeviceTelemetry(
     val batteryPercent: Int,
@@ -74,6 +77,8 @@ class DeviceCommandEngine(
 
     private val wifiManager: WifiManager? =
         context.applicationContext.getSystemService(Context.WIFI_SERVICE) as? WifiManager
+
+    private val appLauncher = AndroidAppLauncher(context)
 
     @Volatile
     private var torchEnabled: Boolean = false
@@ -843,465 +848,439 @@ class DeviceCommandEngine(
         language: AppLanguage,
     ): CommandHandlingResult.Handled {
         val isHindi = language == AppLanguage.HINDI
-        val pm = context.packageManager
+        val (enName, hiName) = launchAppDisplayNames(cmd.target)
+        val displayLabel = if (isHindi) hiName else enName
+        val hook = activeLaunchHook
 
-        fun packageIntent(pkg: String): Intent? =
-            runCatching { pm.getLaunchIntentForPackage(pkg) }.getOrNull()?.apply {
-                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-            }
+        fun categoryIntents(category: String): List<Intent> = listOf(
+            Intent(Intent.ACTION_MAIN).apply { addCategory(category) },
+            Intent.makeMainSelectorActivity(Intent.ACTION_MAIN, category),
+        )
 
-        fun categoryIntent(category: String): Intent =
-            Intent.makeMainSelectorActivity(Intent.ACTION_MAIN, category).apply {
-                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-            }
-
-        val (enName, hiName, candidateIntents) = when (cmd.target) {
+        val outcome: AppLaunchOutcome = when (cmd.target) {
             LaunchAppTarget.YOUTUBE -> {
-                val intents = buildList {
-                    if (!cmd.searchQuery.isNullOrBlank()) {
-                        val ytSearchUrl = Uri.parse(
-                            "https://www.youtube.com/results?search_query=${Uri.encode(cmd.searchQuery)}",
-                        )
-                        add(
-                            Intent(Intent.ACTION_VIEW, ytSearchUrl).apply {
-                                setPackage("com.google.android.youtube")
-                                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                            },
-                        )
-                        add(
-                            Intent(Intent.ACTION_VIEW, ytSearchUrl).apply {
-                                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                            },
-                        )
-                    }
-                    packageIntent("com.google.android.youtube")?.let(::add)
-                    add(
-                        Intent(Intent.ACTION_VIEW, Uri.parse("https://www.youtube.com")).apply {
-                            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                val searchIntents = if (!cmd.searchQuery.isNullOrBlank()) {
+                    val ytSearchUrl = Uri.parse(
+                        "https://www.youtube.com/results?search_query=${Uri.encode(cmd.searchQuery)}",
+                    )
+                    listOf(
+                        Intent(Intent.ACTION_VIEW, ytSearchUrl).apply {
+                            setPackage("com.google.android.youtube")
                         },
                     )
+                } else {
+                    emptyList()
                 }
-                Triple("YouTube", "यूट्यूब", intents)
+                val webFallback = if (!cmd.searchQuery.isNullOrBlank()) {
+                    Intent(
+                        Intent.ACTION_VIEW,
+                        Uri.parse("https://www.youtube.com/results?search_query=${Uri.encode(cmd.searchQuery)}"),
+                    )
+                } else {
+                    null
+                }
+                appLauncher.launchKnownPackages(
+                    appLabel = displayLabel,
+                    packages = listOf("com.google.android.youtube"),
+                    searchOrFallbackIntents = searchIntents,
+                    allowWebFallbackIntent = webFallback,
+                    onActivityLaunchAttempt = hook,
+                )
             }
 
-            LaunchAppTarget.YOUTUBE_MUSIC -> {
-                val intents = listOfNotNull(packageIntent("com.google.android.apps.youtube.music")) +
-                    Intent(Intent.ACTION_VIEW, Uri.parse("https://music.youtube.com")).apply {
-                        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                    }
-                Triple("YouTube Music", "यूट्यूब म्यूज़िक", intents)
-            }
+            LaunchAppTarget.YOUTUBE_MUSIC -> appLauncher.launchKnownPackages(
+                appLabel = displayLabel,
+                packages = listOf("com.google.android.apps.youtube.music"),
+                onActivityLaunchAttempt = hook,
+            )
 
             LaunchAppTarget.CHROME -> {
-                val targetUri = if (!cmd.searchQuery.isNullOrBlank()) {
-                    Uri.parse("https://www.google.com/search?q=${Uri.encode(cmd.searchQuery)}")
+                val searchIntents = if (!cmd.searchQuery.isNullOrBlank()) {
+                    val searchUri = Uri.parse("https://www.google.com/search?q=${Uri.encode(cmd.searchQuery)}")
+                    listOf(
+                        Intent(Intent.ACTION_VIEW, searchUri).apply { setPackage("com.android.chrome") },
+                    )
                 } else {
-                    Uri.parse("https://www.google.com")
+                    emptyList()
                 }
-                val intents = buildList {
-                    if (cmd.searchQuery.isNullOrBlank()) {
-                        packageIntent("com.android.chrome")?.let(::add)
-                    }
-                    add(
-                        Intent(Intent.ACTION_VIEW, targetUri).apply {
-                            setPackage("com.android.chrome")
-                            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                        },
+                val webFallback = if (!cmd.searchQuery.isNullOrBlank()) {
+                    Intent(
+                        Intent.ACTION_VIEW,
+                        Uri.parse("https://www.google.com/search?q=${Uri.encode(cmd.searchQuery)}"),
                     )
-                    add(
-                        Intent(Intent.ACTION_VIEW, targetUri).apply {
-                            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                        },
-                    )
-                    add(categoryIntent(Intent.CATEGORY_APP_BROWSER))
+                } else {
+                    null
                 }
-                Triple("Chrome", "क्रोम ब्राउज़र", intents)
+                appLauncher.launchKnownPackages(
+                    appLabel = displayLabel,
+                    packages = listOf("com.android.chrome", "com.chrome.beta"),
+                    searchOrFallbackIntents = searchIntents,
+                    allowWebFallbackIntent = webFallback,
+                    onActivityLaunchAttempt = hook,
+                )
             }
 
-            LaunchAppTarget.CAMERA -> Triple(
-                "Camera",
-                "कैमरा",
-                listOf(
-                    Intent(MediaStore.INTENT_ACTION_STILL_IMAGE_CAMERA).apply {
-                        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                    },
-                    Intent(MediaStore.ACTION_IMAGE_CAPTURE).apply {
-                        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                    },
+            LaunchAppTarget.CAMERA -> appLauncher.launchSystemIntents(
+                appLabel = displayLabel,
+                intents = AndroidAppLauncher.buildCameraIntents(),
+                fallbackPackages = listOf(
+                    "com.sec.android.app.camera",
+                    "com.android.camera",
+                    "com.android.camera2",
                 ),
+                onActivityLaunchAttempt = hook,
             )
 
             LaunchAppTarget.MAPS -> {
-                val mapUri = if (!cmd.searchQuery.isNullOrBlank()) {
-                    Uri.parse("geo:0,0?q=${Uri.encode(cmd.searchQuery)}")
-                } else {
-                    Uri.parse("geo:0,0")
-                }
-                val intents = buildList {
-                    if (!cmd.searchQuery.isNullOrBlank()) {
-                        add(
-                            Intent(Intent.ACTION_VIEW, mapUri).apply {
-                                setPackage("com.google.android.apps.maps")
-                                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                            },
-                        )
-                    }
-                    packageIntent("com.google.android.apps.maps")?.let(::add)
-                    add(
+                val searchIntents = if (!cmd.searchQuery.isNullOrBlank()) {
+                    val mapUri = Uri.parse("geo:0,0?q=${Uri.encode(cmd.searchQuery)}")
+                    listOf(
                         Intent(Intent.ACTION_VIEW, mapUri).apply {
-                            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                            setPackage("com.google.android.apps.maps")
                         },
+                        Intent(Intent.ACTION_VIEW, mapUri),
                     )
+                } else {
+                    emptyList()
                 }
-                Triple("Google Maps", "गूगल मैप्स", intents)
+                appLauncher.launchKnownPackages(
+                    appLabel = displayLabel,
+                    packages = listOf("com.google.android.apps.maps"),
+                    searchOrFallbackIntents = searchIntents,
+                    onActivityLaunchAttempt = hook,
+                )
             }
 
-            LaunchAppTarget.WHATSAPP -> Triple(
-                "WhatsApp",
-                "व्हाट्सएप",
-                listOfNotNull(
-                    packageIntent("com.whatsapp"),
-                    packageIntent("com.whatsapp.w4b"),
+            LaunchAppTarget.WHATSAPP -> appLauncher.launchKnownPackages(
+                appLabel = displayLabel,
+                packages = listOf("com.whatsapp", "com.whatsapp.w4b"),
+                onActivityLaunchAttempt = hook,
+            )
+
+            LaunchAppTarget.INSTAGRAM -> appLauncher.launchKnownPackages(
+                appLabel = displayLabel,
+                packages = listOf("com.instagram.android", "com.instagram.lite"),
+                onActivityLaunchAttempt = hook,
+            )
+
+            LaunchAppTarget.FACEBOOK -> appLauncher.launchKnownPackages(
+                appLabel = displayLabel,
+                packages = listOf("com.facebook.katana", "com.facebook.lite"),
+                onActivityLaunchAttempt = hook,
+            )
+
+            LaunchAppTarget.TELEGRAM -> appLauncher.launchKnownPackages(
+                appLabel = displayLabel,
+                packages = listOf("org.telegram.messenger"),
+                onActivityLaunchAttempt = hook,
+            )
+
+            LaunchAppTarget.GMAIL -> appLauncher.launchKnownPackages(
+                appLabel = displayLabel,
+                packages = listOf("com.google.android.gm"),
+                searchOrFallbackIntents = categoryIntents(Intent.CATEGORY_APP_EMAIL),
+                onActivityLaunchAttempt = hook,
+            )
+
+            LaunchAppTarget.PLAY_STORE -> appLauncher.launchKnownPackages(
+                appLabel = displayLabel,
+                packages = listOf("com.android.vending"),
+                onActivityLaunchAttempt = hook,
+            )
+
+            LaunchAppTarget.MESSAGES -> appLauncher.launchSystemIntents(
+                appLabel = displayLabel,
+                intents = categoryIntents(Intent.CATEGORY_APP_MESSAGING),
+                fallbackPackages = listOf("com.google.android.apps.messaging"),
+                onActivityLaunchAttempt = hook,
+            )
+
+            LaunchAppTarget.CONTACTS -> appLauncher.launchSystemIntents(
+                appLabel = displayLabel,
+                intents = categoryIntents(Intent.CATEGORY_APP_CONTACTS),
+                fallbackPackages = listOf("com.google.android.contacts"),
+                onActivityLaunchAttempt = hook,
+            )
+
+            LaunchAppTarget.GALLERY -> appLauncher.launchKnownPackages(
+                appLabel = displayLabel,
+                packages = listOf(
+                    "com.google.android.apps.photos",
+                    "com.sec.android.gallery3d",
+                    "com.miui.gallery",
                 ),
+                searchOrFallbackIntents = categoryIntents(Intent.CATEGORY_APP_GALLERY),
+                onActivityLaunchAttempt = hook,
             )
 
-            LaunchAppTarget.INSTAGRAM -> Triple(
-                "Instagram",
-                "इंस्टाग्राम",
-                listOfNotNull(packageIntent("com.instagram.android")) +
-                    Intent(Intent.ACTION_VIEW, Uri.parse("https://www.instagram.com")).apply {
-                        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                    },
+            LaunchAppTarget.SPOTIFY -> appLauncher.launchKnownPackages(
+                appLabel = displayLabel,
+                packages = listOf("com.spotify.music"),
+                onActivityLaunchAttempt = hook,
             )
 
-            LaunchAppTarget.FACEBOOK -> Triple(
-                "Facebook",
-                "फेसबुक",
-                listOfNotNull(packageIntent("com.facebook.katana")) +
-                    Intent(Intent.ACTION_VIEW, Uri.parse("https://www.facebook.com")).apply {
-                        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                    },
+            LaunchAppTarget.JIOSAAVN -> appLauncher.launchKnownPackages(
+                appLabel = displayLabel,
+                packages = listOf("com.jio.media.jiobeats"),
+                onActivityLaunchAttempt = hook,
             )
 
-            LaunchAppTarget.TELEGRAM -> Triple(
-                "Telegram",
-                "टेलीग्राम",
-                listOfNotNull(packageIntent("org.telegram.messenger")),
+            LaunchAppTarget.GAANA -> appLauncher.launchKnownPackages(
+                appLabel = displayLabel,
+                packages = listOf("com.gaana"),
+                onActivityLaunchAttempt = hook,
             )
 
-            LaunchAppTarget.GMAIL -> Triple(
-                "Gmail",
-                "जीमेल",
-                listOfNotNull(packageIntent("com.google.android.gm")) +
-                    categoryIntent(Intent.CATEGORY_APP_EMAIL),
+            LaunchAppTarget.WYNK -> appLauncher.launchKnownPackages(
+                appLabel = displayLabel,
+                packages = listOf("com.bsbportal.music"),
+                onActivityLaunchAttempt = hook,
             )
 
-            LaunchAppTarget.PLAY_STORE -> Triple(
-                "Google Play Store",
-                "प्ले स्टोर",
-                listOfNotNull(packageIntent("com.android.vending")) +
-                    Intent(Intent.ACTION_VIEW, Uri.parse("https://play.google.com/store")).apply {
-                        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                    },
+            LaunchAppTarget.AMAZON_MUSIC -> appLauncher.launchKnownPackages(
+                appLabel = displayLabel,
+                packages = listOf("com.amazon.mp3"),
+                onActivityLaunchAttempt = hook,
             )
 
-            LaunchAppTarget.MESSAGES -> Triple(
-                "Messages",
-                "संदेश ऐप",
-                listOf(categoryIntent(Intent.CATEGORY_APP_MESSAGING)),
+            LaunchAppTarget.APPLE_MUSIC -> appLauncher.launchKnownPackages(
+                appLabel = displayLabel,
+                packages = listOf("com.apple.android.music"),
+                onActivityLaunchAttempt = hook,
             )
 
-            LaunchAppTarget.CONTACTS -> Triple(
-                "Contacts",
-                "कॉन्टैक्ट्स",
-                listOf(categoryIntent(Intent.CATEGORY_APP_CONTACTS)),
+            LaunchAppTarget.SNAPCHAT -> appLauncher.launchKnownPackages(
+                appLabel = displayLabel,
+                packages = listOf("com.snapchat.android"),
+                onActivityLaunchAttempt = hook,
             )
 
-            LaunchAppTarget.GALLERY -> Triple(
-                "Gallery",
-                "गैलरी",
-                listOfNotNull(packageIntent("com.google.android.apps.photos")) +
-                    categoryIntent(Intent.CATEGORY_APP_GALLERY),
+            LaunchAppTarget.X_TWITTER -> appLauncher.launchKnownPackages(
+                appLabel = displayLabel,
+                packages = listOf("com.twitter.android"),
+                onActivityLaunchAttempt = hook,
             )
 
-            LaunchAppTarget.SPOTIFY -> Triple(
-                "Music / Spotify",
-                "स्पॉटिफ़ाई म्यूज़िक",
-                listOfNotNull(packageIntent("com.spotify.music")) +
-                    categoryIntent(Intent.CATEGORY_APP_MUSIC),
+            LaunchAppTarget.LINKEDIN -> appLauncher.launchKnownPackages(
+                appLabel = displayLabel,
+                packages = listOf("com.linkedin.android"),
+                onActivityLaunchAttempt = hook,
             )
 
-            LaunchAppTarget.JIOSAAVN -> Triple(
-                "JioSaavn",
-                "जियोसावन",
-                listOfNotNull(packageIntent("com.jio.media.jiobeats")) +
-                    Intent(Intent.ACTION_VIEW, Uri.parse("https://www.jiosaavn.com")).apply {
-                        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                    },
+            LaunchAppTarget.PHONEPE -> appLauncher.launchKnownPackages(
+                appLabel = displayLabel,
+                packages = listOf("com.phonepe.app"),
+                onActivityLaunchAttempt = hook,
             )
 
-            LaunchAppTarget.GAANA -> Triple(
-                "Gaana",
-                "गाना ऐप",
-                listOfNotNull(packageIntent("com.gaana")) +
-                    Intent(Intent.ACTION_VIEW, Uri.parse("https://gaana.com")).apply {
-                        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                    },
+            LaunchAppTarget.GPAY -> appLauncher.launchKnownPackages(
+                appLabel = displayLabel,
+                packages = listOf("com.google.android.apps.nbu.paisa.user"),
+                onActivityLaunchAttempt = hook,
             )
 
-            LaunchAppTarget.WYNK -> Triple(
-                "Wynk Music",
-                "विंक म्यूज़िक",
-                listOfNotNull(packageIntent("com.bsbportal.music")),
+            LaunchAppTarget.PAYTM -> appLauncher.launchKnownPackages(
+                appLabel = displayLabel,
+                packages = listOf("net.one97.paytm"),
+                onActivityLaunchAttempt = hook,
             )
 
-            LaunchAppTarget.AMAZON_MUSIC -> Triple(
-                "Amazon Music",
-                "अमेज़न म्यूज़िक",
-                listOfNotNull(packageIntent("com.amazon.mp3")),
+            LaunchAppTarget.AMAZON -> appLauncher.launchKnownPackages(
+                appLabel = displayLabel,
+                packages = listOf("in.amazon.mShop.android.shopping"),
+                onActivityLaunchAttempt = hook,
             )
 
-            LaunchAppTarget.APPLE_MUSIC -> Triple(
-                "Apple Music",
-                "एप्पल म्यूज़िक",
-                listOfNotNull(packageIntent("com.apple.android.music")),
+            LaunchAppTarget.FLIPKART -> appLauncher.launchKnownPackages(
+                appLabel = displayLabel,
+                packages = listOf("com.flipkart.android"),
+                onActivityLaunchAttempt = hook,
             )
 
-            LaunchAppTarget.SNAPCHAT -> Triple(
-                "Snapchat",
-                "स्नैपचैट",
-                listOfNotNull(packageIntent("com.snapchat.android")),
+            LaunchAppTarget.NETFLIX -> appLauncher.launchKnownPackages(
+                appLabel = displayLabel,
+                packages = listOf("com.netflix.mediaclient"),
+                onActivityLaunchAttempt = hook,
             )
 
-            LaunchAppTarget.X_TWITTER -> Triple(
-                "X (Twitter)",
-                "ट्विटर (X)",
-                listOfNotNull(packageIntent("com.twitter.android")) +
-                    Intent(Intent.ACTION_VIEW, Uri.parse("https://x.com")).apply {
-                        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                    },
+            LaunchAppTarget.HOTSTAR -> appLauncher.launchKnownPackages(
+                appLabel = displayLabel,
+                packages = listOf("in.startv.hotstar"),
+                onActivityLaunchAttempt = hook,
             )
 
-            LaunchAppTarget.LINKEDIN -> Triple(
-                "LinkedIn",
-                "लिंक्डइन",
-                listOfNotNull(packageIntent("com.linkedin.android")) +
-                    Intent(Intent.ACTION_VIEW, Uri.parse("https://www.linkedin.com")).apply {
-                        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                    },
+            LaunchAppTarget.PRIME_VIDEO -> appLauncher.launchKnownPackages(
+                appLabel = displayLabel,
+                packages = listOf("com.amazon.avod.thirdpartyclient"),
+                onActivityLaunchAttempt = hook,
             )
 
-            LaunchAppTarget.PHONEPE -> Triple(
-                "PhonePe",
-                "फ़ोनपे",
-                listOfNotNull(packageIntent("com.phonepe.app")),
+            LaunchAppTarget.SWIGGY -> appLauncher.launchKnownPackages(
+                appLabel = displayLabel,
+                packages = listOf("in.swiggy.android"),
+                onActivityLaunchAttempt = hook,
             )
 
-            LaunchAppTarget.GPAY -> Triple(
-                "Google Pay",
-                "गूगल पे",
-                listOfNotNull(packageIntent("com.google.android.apps.nbu.paisa.user")),
+            LaunchAppTarget.ZOMATO -> appLauncher.launchKnownPackages(
+                appLabel = displayLabel,
+                packages = listOf("com.application.zomato"),
+                onActivityLaunchAttempt = hook,
             )
 
-            LaunchAppTarget.PAYTM -> Triple(
-                "Paytm",
-                "पेटीएम",
-                listOfNotNull(packageIntent("net.one97.paytm")),
+            LaunchAppTarget.UBER -> appLauncher.launchKnownPackages(
+                appLabel = displayLabel,
+                packages = listOf("com.ubercab"),
+                onActivityLaunchAttempt = hook,
             )
 
-            LaunchAppTarget.AMAZON -> Triple(
-                "Amazon",
-                "अमेज़न",
-                listOfNotNull(packageIntent("in.amazon.mShop.android.shopping")) +
-                    Intent(Intent.ACTION_VIEW, Uri.parse("https://www.amazon.in")).apply {
-                        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                    },
+            LaunchAppTarget.OLA -> appLauncher.launchKnownPackages(
+                appLabel = displayLabel,
+                packages = listOf("com.olacabs.customer"),
+                onActivityLaunchAttempt = hook,
             )
 
-            LaunchAppTarget.FLIPKART -> Triple(
-                "Flipkart",
-                "फ्लिपकार्ट",
-                listOfNotNull(packageIntent("com.flipkart.android")) +
-                    Intent(Intent.ACTION_VIEW, Uri.parse("https://www.flipkart.com")).apply {
-                        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                    },
+            LaunchAppTarget.FILES -> appLauncher.launchKnownPackages(
+                appLabel = displayLabel,
+                packages = listOf("com.google.android.apps.nbu.files"),
+                searchOrFallbackIntents = categoryIntents(Intent.CATEGORY_APP_FILES),
+                onActivityLaunchAttempt = hook,
             )
 
-            LaunchAppTarget.NETFLIX -> Triple(
-                "Netflix",
-                "नेटफ्लिक्स",
-                listOfNotNull(packageIntent("com.netflix.mediaclient")),
+            LaunchAppTarget.PHONE_DIALER -> appLauncher.launchSystemIntents(
+                appLabel = displayLabel,
+                intents = listOf(Intent(Intent.ACTION_DIAL)),
+                fallbackPackages = listOf("com.google.android.dialer"),
+                onActivityLaunchAttempt = hook,
             )
 
-            LaunchAppTarget.HOTSTAR -> Triple(
-                "JioHotstar",
-                "हॉटस्टार",
-                listOfNotNull(packageIntent("in.startv.hotstar")),
+            LaunchAppTarget.CLOCK -> appLauncher.launchSystemIntents(
+                appLabel = displayLabel,
+                intents = AndroidAppLauncher.buildClockIntents(),
+                fallbackPackages = listOf("com.google.android.deskclock", "com.android.deskclock"),
+                onActivityLaunchAttempt = hook,
             )
 
-            LaunchAppTarget.PRIME_VIDEO -> Triple(
-                "Prime Video",
-                "प्राइम वीडियो",
-                listOfNotNull(packageIntent("com.amazon.avod.thirdpartyclient")),
-            )
-
-            LaunchAppTarget.SWIGGY -> Triple(
-                "Swiggy",
-                "स्विगी",
-                listOfNotNull(packageIntent("in.swiggy.android")),
-            )
-
-            LaunchAppTarget.ZOMATO -> Triple(
-                "Zomato",
-                "ज़ोमैटो",
-                listOfNotNull(packageIntent("com.application.zomato")),
-            )
-
-            LaunchAppTarget.UBER -> Triple(
-                "Uber",
-                "उबर",
-                listOfNotNull(packageIntent("com.ubercab")),
-            )
-
-            LaunchAppTarget.OLA -> Triple(
-                "Ola",
-                "ओला",
-                listOfNotNull(packageIntent("com.olacabs.customer")),
-            )
-
-            LaunchAppTarget.FILES -> Triple(
-                "Files",
-                "फ़ाइल मैनेजर",
-                listOfNotNull(packageIntent("com.google.android.apps.nbu.files")) +
-                    categoryIntent(Intent.CATEGORY_APP_FILES),
-            )
-
-            LaunchAppTarget.PHONE_DIALER -> Triple(
-                "Phone Dialer",
-                "फ़ोन डायलर",
-                listOf(
-                    Intent(Intent.ACTION_DIAL).apply {
-                        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                    },
+            LaunchAppTarget.CALCULATOR -> appLauncher.launchSystemIntents(
+                appLabel = displayLabel,
+                intents = categoryIntents(Intent.CATEGORY_APP_CALCULATOR),
+                fallbackPackages = listOf(
+                    "com.google.android.calculator",
+                    "com.sec.android.app.popupcalculator",
+                    "com.miui.calculator",
                 ),
+                onActivityLaunchAttempt = hook,
             )
 
-            LaunchAppTarget.CLOCK -> Triple(
-                "Clock",
-                "घड़ी",
-                listOf(
-                    Intent(AlarmClock.ACTION_SHOW_ALARMS).apply {
-                        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                    },
-                ),
+            LaunchAppTarget.CALENDAR -> appLauncher.launchSystemIntents(
+                appLabel = displayLabel,
+                intents = categoryIntents(Intent.CATEGORY_APP_CALENDAR),
+                fallbackPackages = listOf("com.google.android.calendar"),
+                onActivityLaunchAttempt = hook,
             )
 
-            LaunchAppTarget.CALCULATOR -> Triple(
-                "Calculator",
-                "कैलकुलेटर",
-                listOf(categoryIntent(Intent.CATEGORY_APP_CALCULATOR)),
+            LaunchAppTarget.SETTINGS -> appLauncher.launchSystemIntents(
+                appLabel = displayLabel,
+                intents = AndroidAppLauncher.buildSettingsIntent(),
+                fallbackPackages = listOf("com.android.settings"),
+                onActivityLaunchAttempt = hook,
             )
 
-            LaunchAppTarget.CALENDAR -> Triple(
-                "Calendar",
-                "कैलेंडर",
-                listOf(categoryIntent(Intent.CATEGORY_APP_CALENDAR)),
+            LaunchAppTarget.DISPLAY_SETTINGS -> appLauncher.launchSystemIntents(
+                appLabel = displayLabel,
+                intents = listOf(Intent(Settings.ACTION_DISPLAY_SETTINGS)),
+                fallbackPackages = listOf("com.android.settings"),
+                onActivityLaunchAttempt = hook,
             )
 
-            LaunchAppTarget.SETTINGS -> Triple(
-                "Settings",
-                "डिवाइस सेटिंग्स",
-                listOf(
-                    Intent(Settings.ACTION_SETTINGS).apply {
-                        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                    },
-                ),
+            LaunchAppTarget.LOCATION_SETTINGS -> appLauncher.launchSystemIntents(
+                appLabel = displayLabel,
+                intents = listOf(Intent(Settings.ACTION_LOCATION_SOURCE_SETTINGS)),
+                fallbackPackages = listOf("com.android.settings"),
+                onActivityLaunchAttempt = hook,
             )
 
-            LaunchAppTarget.DISPLAY_SETTINGS -> Triple(
-                "Display Settings",
-                "डिस्प्ले सेटिंग्स",
-                listOf(
-                    Intent(Settings.ACTION_DISPLAY_SETTINGS).apply {
-                        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                    },
-                ),
+            LaunchAppTarget.CHATGPT -> appLauncher.launchKnownPackages(
+                appLabel = displayLabel,
+                packages = listOf("com.openai.chatgpt"),
+                allowWebFallbackIntent = Intent(Intent.ACTION_VIEW, Uri.parse("https://chatgpt.com")),
+                onActivityLaunchAttempt = hook,
             )
 
-            LaunchAppTarget.LOCATION_SETTINGS -> Triple(
-                "Location Settings",
-                "लोकेशन सेटिंग्स",
-                listOf(
-                    Intent(Settings.ACTION_LOCATION_SOURCE_SETTINGS).apply {
-                        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                    },
-                ),
+            LaunchAppTarget.GROQ -> appLauncher.launchKnownPackages(
+                appLabel = displayLabel,
+                packages = emptyList(),
+                allowWebFallbackIntent = Intent(Intent.ACTION_VIEW, Uri.parse("https://groq.com")),
+                onActivityLaunchAttempt = hook,
             )
 
-            LaunchAppTarget.CHATGPT -> Triple(
-                "ChatGPT",
-                "ChatGPT",
-                listOfNotNull(packageIntent("com.openai.chatgpt")) +
-                    Intent(Intent.ACTION_VIEW, Uri.parse("https://chatgpt.com")).apply {
-                        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                    },
+            LaunchAppTarget.ELEVENLABS -> appLauncher.launchKnownPackages(
+                appLabel = displayLabel,
+                packages = listOf("io.elevenlabs.coreapp"),
+                allowWebFallbackIntent = Intent(Intent.ACTION_VIEW, Uri.parse("https://elevenlabs.io")),
+                onActivityLaunchAttempt = hook,
             )
 
-            LaunchAppTarget.GROQ -> Triple(
-                "Groq",
-                "Groq",
-                listOf(
-                    Intent(Intent.ACTION_VIEW, Uri.parse("https://groq.com")).apply {
-                        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                    },
-                ),
-            )
-
-            LaunchAppTarget.ELEVENLABS -> Triple(
-                "ElevenLabs",
-                "ElevenLabs",
-                listOfNotNull(packageIntent("io.elevenlabs.coreapp")) +
-                    Intent(Intent.ACTION_VIEW, Uri.parse("https://elevenlabs.io")).apply {
-                        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                    },
-            )
-
-            LaunchAppTarget.MANUS_AI -> Triple(
-                "Manus AI",
-                "Manus AI",
-                listOfNotNull(packageIntent("tech.butterfly.app")) +
-                    Intent(Intent.ACTION_VIEW, Uri.parse("https://manus.im")).apply {
-                        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                    },
+            LaunchAppTarget.MANUS_AI -> appLauncher.launchKnownPackages(
+                appLabel = displayLabel,
+                packages = listOf("tech.butterfly.app"),
+                allowWebFallbackIntent = Intent(Intent.ACTION_VIEW, Uri.parse("https://manus.im")),
+                onActivityLaunchAttempt = hook,
             )
         }
 
-        val launched = candidateIntents.any { intent ->
-            val canResolve = intent.resolveActivity(pm) != null
-            if (canResolve) {
-                runCatching {
-                    launchActivityInternal(intent)
-                    true
-                }.getOrDefault(false)
-            } else {
-                false
-            }
-        }
-
-        val (announceEn, announceHi) = launchAppDisplayNames(cmd.target)
         val querySuffixEn = cmd.searchQuery?.let { " for \"$it\"" }.orEmpty()
         val querySuffixHi = cmd.searchQuery?.let { " (\"$it\")" }.orEmpty()
-        val reply = if (launched) {
-            if (isHindi) "$hiName$querySuffixHi खोला जा रहा है।" else "Opening $enName$querySuffixEn."
-        } else {
-            if (isHindi) "$hiName इस डिवाइस पर इंस्टॉल या उपलब्ध नहीं मिला।" else "$enName could not be found on this device."
-        }
+        return buildResultFromLaunchOutcome(
+            outcome = outcome,
+            isHindi = isHindi,
+            querySuffixEn = querySuffixEn,
+            querySuffixHi = querySuffixHi,
+        )
+    }
 
+    private fun buildResultFromLaunchOutcome(
+        outcome: AppLaunchOutcome,
+        isHindi: Boolean,
+        querySuffixEn: String = "",
+        querySuffixHi: String = "",
+    ): CommandHandlingResult.Handled {
+        val label = outcome.appLabel
+        val reply = when (outcome) {
+            is AppLaunchOutcome.LaunchedNative -> {
+                if (isHindi) "$label$querySuffixHi चालू हो गया है।"
+                else "$label$querySuffixEn is now open."
+            }
+
+            is AppLaunchOutcome.LaunchedSystemAction -> {
+                if (isHindi) "$label$querySuffixHi खुल गया है।"
+                else "$label$querySuffixEn opened."
+            }
+
+            is AppLaunchOutcome.OpenedWebFallback -> {
+                if (isHindi) "$label ऐप इंस्टॉल नहीं है, इसलिए ब्राउज़र में वेबसाइट खोली गई है।"
+                else "$label app is not installed, so the website was opened in your browser."
+            }
+
+            is AppLaunchOutcome.NotInstalled -> {
+                if (isHindi) "$label इस डिवाइस पर इंस्टॉल नहीं है।"
+                else "$label is not installed on this device."
+            }
+
+            is AppLaunchOutcome.PermissionOrSecurityError -> {
+                if (isHindi) "$label खोलने के लिए सिस्टम अनुमति नहीं मिली: ${outcome.errorMessage}"
+                else "Permission denied while opening $label: ${outcome.errorMessage}"
+            }
+
+            is AppLaunchOutcome.LaunchFailed -> {
+                if (isHindi) "$label नहीं खुल सका: ${outcome.errorMessage}"
+                else "Could not open $label: ${outcome.errorMessage}"
+            }
+        }
         return CommandHandlingResult.Handled(
             replyText = reply,
             actionTag = "APP LAUNCH",
-            targetAppLabel = if (isHindi) announceHi else announceEn,
-            appLaunchSucceeded = launched,
+            targetAppLabel = label,
+            appLaunchSucceeded = outcome.succeeded,
         )
     }
 
@@ -1777,50 +1756,13 @@ class DeviceCommandEngine(
         cmd: OfflineCommand.LaunchDynamicApp,
         language: AppLanguage,
     ): CommandHandlingResult.Handled {
-        val isHindi = language == AppLanguage.HINDI
-        val pm = context.packageManager
-        val needle = cmd.appName.trim().lowercase(Locale.ROOT)
-
-        val mainLauncherIntent = Intent(Intent.ACTION_MAIN).apply {
-            addCategory(Intent.CATEGORY_LAUNCHER)
-        }
-        val visibleActivities = runCatching { pm.queryIntentActivities(mainLauncherIntent, 0) }
-            .getOrDefault(emptyList())
-
-        val matchedResolve = visibleActivities.firstOrNull { resolveInfo ->
-            val label = resolveInfo.loadLabel(pm).toString().trim().lowercase(Locale.ROOT)
-            label == needle || label.contains(needle) || needle.contains(label)
-        }
-
-        val launchIntent = matchedResolve?.activityInfo?.packageName?.let { pkg ->
-            runCatching { pm.getLaunchIntentForPackage(pkg) }.getOrNull()?.apply {
-                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-            }
-        }
-
-        val launched = launchIntent != null && runCatching {
-            launchActivityInternal(launchIntent)
-            true
-        }.getOrDefault(false)
-
-        val displayLabel = matchedResolve?.loadLabel(pm)?.toString()?.trim()?.takeIf { it.isNotBlank() }
-            ?: cmd.appName
-
-        val reply = if (launched) {
-            if (isHindi) "$displayLabel खोला जा रहा है।" else "Opening $displayLabel."
-        } else {
-            if (isHindi) {
-                "${cmd.appName} ऐप इस डिवाइस पर इंस्टॉल नहीं मिला।"
-            } else {
-                "I couldn't find ${cmd.appName} installed on this device."
-            }
-        }
-
-        return CommandHandlingResult.Handled(
-            replyText = reply,
-            actionTag = "APP LAUNCH",
-            targetAppLabel = displayLabel,
-            appLaunchSucceeded = launched,
+        val outcome = appLauncher.launchBySpokenName(
+            spokenAppName = cmd.appName,
+            onActivityLaunchAttempt = activeLaunchHook,
+        )
+        return buildResultFromLaunchOutcome(
+            outcome = outcome,
+            isHindi = language == AppLanguage.HINDI,
         )
     }
 
@@ -1831,17 +1773,28 @@ class DeviceCommandEngine(
         actionTag: String,
         targetAppLabel: String? = null,
     ): CommandHandlingResult.Handled {
-        val resolved = intent.resolveActivity(context.packageManager)
-        return if (resolved != null) {
-            runCatching {
+        val resolvedPkg = appLauncher.resolveComponentSafely(intent)
+        return if (resolvedPkg != null) {
+            try {
                 launchActivityInternal(intent)
+                Log.i(DEVICE_ENGINE_TAG, "Launched intent action=${intent.action} pkg=$resolvedPkg tag=$actionTag")
                 CommandHandlingResult.Handled(
                     replyText = successMsg,
                     actionTag = actionTag,
                     targetAppLabel = targetAppLabel,
                     appLaunchSucceeded = if (targetAppLabel != null) true else null,
                 )
-            }.getOrElse {
+            } catch (e: SecurityException) {
+                Log.e(DEVICE_ENGINE_TAG, "SecurityException launching action=${intent.action} pkg=$resolvedPkg", e)
+                val detail = e.localizedMessage ?: fallbackMsg
+                CommandHandlingResult.Handled(
+                    replyText = "$fallbackMsg ($detail)",
+                    actionTag = actionTag,
+                    targetAppLabel = targetAppLabel,
+                    appLaunchSucceeded = if (targetAppLabel != null) false else null,
+                )
+            } catch (e: Exception) {
+                Log.e(DEVICE_ENGINE_TAG, "Failed launching action=${intent.action} pkg=$resolvedPkg", e)
                 CommandHandlingResult.Handled(
                     replyText = fallbackMsg,
                     actionTag = actionTag,
@@ -1850,6 +1803,7 @@ class DeviceCommandEngine(
                 )
             }
         } else {
+            Log.w(DEVICE_ENGINE_TAG, "No activity resolved for action=${intent.action} tag=$actionTag")
             CommandHandlingResult.Handled(
                 replyText = fallbackMsg,
                 actionTag = actionTag,

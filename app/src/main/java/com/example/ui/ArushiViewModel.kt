@@ -62,6 +62,8 @@ import com.example.ui.components.BiometricCaptureStage
 import com.example.ui.components.BiometricEnrollmentUiState
 import com.example.ui.components.BiometricVerificationUiState
 import com.example.ui.components.PinSetupUiState
+import com.example.voice.ActionExecutionManager
+import com.example.voice.ActionPipelineOutcome
 import com.example.voice.CallAnnouncementTiming
 import com.example.voice.ContinuousConversationPolicy
 import com.example.voice.VoiceAnnouncementFormatter
@@ -234,6 +236,7 @@ class ArushiViewModel(application: Application) : AndroidViewModel(application) 
     private val deviceLockController = DeviceLockController(application)
     private val aiRepository: ArushiAiRepository = FirebaseArushiAiRepository()
     private val commandEngine = DeviceCommandEngine(application, localRepository)
+    private val actionExecutionManager = ActionExecutionManager(commandEngine)
     private val updateRepository = UpdateRepository(
         appContext = application,
         dao = database.updateAnnouncementDao(),
@@ -1285,30 +1288,26 @@ class ArushiViewModel(application: Application) : AndroidViewModel(application) 
                     return@launch
                 }
 
-                val preAppLabel = if (prefs.effectiveAutoSpeak && prefs.appLaunchAnnouncementEnabled) {
-                    commandEngine.resolveAppLaunchTargetLabel(cleaned, prefs.appLanguage)
-                } else {
-                    null
-                }
-                if (preAppLabel != null) {
-                    voiceEngine.speakAndAwait(
-                        rawText = VoiceAnnouncementFormatter.formatAppBeforeLaunch(preAppLabel, prefs.appLanguage),
-                        rate = prefs.speechRate,
-                        pitch = prefs.voicePitch,
-                        volume = prefs.voiceVolume,
-                    )
-                }
+                val pipelineOutcome = actionExecutionManager.executeVerified(
+                    rawCommand = cleaned,
+                    language = prefs.appLanguage,
+                    allowDuplicate = !isVoiceInput,
+                )
 
-                when (val deviceResult = commandEngine.tryExecuteCommand(cleaned, prefs.appLanguage)) {
-                    is CommandHandlingResult.Handled -> {
+                when (pipelineOutcome) {
+                    ActionPipelineOutcome.DuplicateSuppressed -> {
+                        voiceEngine.rearmHandsFreeAfterCommandIfNotSpeaking()
+                    }
+
+                    is ActionPipelineOutcome.Executed -> {
+                        val deviceResult = pipelineOutcome.result
                         telemetryFlow.value = commandEngine.readTelemetry()
-                        val elapsedMs = (System.currentTimeMillis() - commandStartedAtMs).coerceAtLeast(1L)
                         localRepository.logMessage(
                             role = MessageRole.ARUSHI,
                             text = deviceResult.replyText,
                             source = ResponseSource.DEVICE_ACTION,
                             actionTag = deviceResult.actionTag,
-                            responseTimeMs = elapsedMs,
+                            responseTimeMs = pipelineOutcome.durationMs,
                         )
                         if (deviceResult.missingPermission == Manifest.permission.READ_CONTACTS) {
                             pendingCommandAfterContactsGrant = cleaned to isVoiceInput
@@ -1317,23 +1316,17 @@ class ArushiViewModel(application: Application) : AndroidViewModel(application) 
                         if (deviceResult.targetAppLabel != null || deviceResult.actionTag == "PHONE CALL") {
                             voiceEngine.endConversationSession()
                         }
+                        if (pipelineOutcome.launchedApp) {
+                            voiceEngine.preserveSpeechDuringAppLaunch()
+                        }
                         if (prefs.effectiveAutoSpeak) {
-                            val spokenReply = if (deviceResult.targetAppLabel != null && prefs.appLaunchAnnouncementEnabled) {
-                                VoiceAnnouncementFormatter.formatAppAfterLaunch(
-                                    appName = deviceResult.targetAppLabel,
-                                    succeeded = deviceResult.appLaunchSucceeded == true,
-                                    language = prefs.appLanguage,
-                                )
-                            } else {
-                                deviceResult.replyText
-                            }
                             val promptForDevice = if (deviceResult.actionTag == "CAPABILITIES" || deviceResult.actionTag == "CREATOR") {
                                 followUpPrompt
                             } else {
                                 null
                             }
                             voiceEngine.speak(
-                                rawText = spokenReply,
+                                rawText = pipelineOutcome.verifiedSpokenReply,
                                 rate = prefs.speechRate,
                                 pitch = prefs.voicePitch,
                                 volume = prefs.voiceVolume,
@@ -1344,7 +1337,7 @@ class ArushiViewModel(application: Application) : AndroidViewModel(application) 
                         }
                     }
 
-                    CommandHandlingResult.NotDeviceCommand -> {
+                    is ActionPipelineOutcome.NotDeviceAction -> {
                         if (telemetry.isOffline) {
                             val elapsedMs = (System.currentTimeMillis() - commandStartedAtMs).coerceAtLeast(1L)
                             val offlineReply = commandEngine.buildOfflineFallbackReply(

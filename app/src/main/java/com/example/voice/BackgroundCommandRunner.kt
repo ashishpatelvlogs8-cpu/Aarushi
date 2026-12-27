@@ -59,6 +59,7 @@ class BackgroundCommandRunner(context: Context) {
     private val preferencesRepository by lazy { VoicePreferencesRepository(appContext) }
     private val biometricRepository by lazy { VoiceBiometricRepository(appContext) }
     private val commandEngine by lazy { DeviceCommandEngine(appContext, localRepository) }
+    private val actionExecutionManager by lazy { ActionExecutionManager(commandEngine) }
     private val aiRepository: ArushiAiRepository by lazy { FirebaseArushiAiRepository() }
 
     @Volatile
@@ -308,14 +309,13 @@ class BackgroundCommandRunner(context: Context) {
             return BackgroundExecutionOutcome(gateReply, "SECURITY LOCKED")
         }
 
-        localRepository.logMessage(
-            role = MessageRole.USER,
-            text = cleaned,
-            source = ResponseSource.USER_INPUT,
-        )
-
         val entertainment = EntertainmentAssistant.detect(cleaned, prefs.appLanguage)
         if (entertainment != null) {
+            localRepository.logMessage(
+                role = MessageRole.USER,
+                text = cleaned,
+                source = ResponseSource.USER_INPUT,
+            )
             val entOutcome = executeEntertainmentInBackground(entertainment, prefs)
             if (prefs.effectiveAutoSpeak) {
                 speakAndAwaitCompletion(
@@ -331,63 +331,41 @@ class BackgroundCommandRunner(context: Context) {
             return entOutcome
         }
 
-        // Pre-execution announcement: speak before launching apps or executing device controls
-        val preAppLabel = commandEngine.resolveAppLaunchTargetLabel(cleaned, prefs.appLanguage)
-        val parsedControl = OfflineCommandParser.parseControlCommand(cleaned)
-        val isPreAcknowledgedDeviceAction = preAppLabel == null && (
-            parsedControl is OfflineCommand.Volume ||
-                parsedControl is OfflineCommand.Flashlight ||
-                parsedControl is OfflineCommand.Wifi ||
-                parsedControl == OfflineCommand.Bluetooth ||
-                parsedControl is OfflineCommand.PlayMusic ||
-                parsedControl is OfflineCommand.SendMessage
-            )
-
-        if (prefs.effectiveAutoSpeak) {
-            when {
-                preAppLabel != null && prefs.appLaunchAnnouncementEnabled -> {
-                    val preMsg = VoiceAnnouncementFormatter.formatAppBeforeLaunch(preAppLabel, prefs.appLanguage)
-                    speakAndAwaitCompletion(
-                        rawText = preMsg,
-                        language = prefs.appLanguage,
-                        rate = prefs.speechRate,
-                        pitch = prefs.voicePitch,
-                        volume = prefs.voiceVolume,
-                        preferFemaleVoice = prefs.effectivePreferFemaleVoice,
-                        preferredVoiceName = prefs.preferredVoiceName,
-                    )
-                }
-
-                isPreAcknowledgedDeviceAction -> {
-                    val ackMsg = VoiceAnnouncementFormatter.formatWorkAcknowledge(prefs.appLanguage, cleaned)
-                    speakAndAwaitCompletion(
-                        rawText = ackMsg,
-                        language = prefs.appLanguage,
-                        rate = prefs.speechRate,
-                        pitch = prefs.voicePitch,
-                        volume = prefs.voiceVolume,
-                        preferFemaleVoice = prefs.effectivePreferFemaleVoice,
-                        preferredVoiceName = prefs.preferredVoiceName,
-                    )
-                }
-            }
-        }
-
+        // Execute and verify FIRST via ActionExecutionManager — never announce "opened" before execution.
         var pendingLaunchIntent: Intent? = null
-        val deviceResult = commandEngine.tryExecuteCommand(
-            rawInput = cleaned,
+        val pipelineOutcome = actionExecutionManager.executeVerified(
+            rawCommand = cleaned,
             language = prefs.appLanguage,
             onActivityLaunchAttempt = { intent -> pendingLaunchIntent = intent },
         )
 
+        if (pipelineOutcome is ActionPipelineOutcome.DuplicateSuppressed) {
+            return BackgroundExecutionOutcome(
+                replyText = "",
+                actionTag = "DUPLICATE SUPPRESSED",
+                shouldKeepConversationOpen = false,
+            )
+        }
+
+        localRepository.logMessage(
+            role = MessageRole.USER,
+            text = cleaned,
+            source = ResponseSource.USER_INPUT,
+        )
+
         var spokenResponseOverride: String? = null
-        val outcome = when (deviceResult) {
-            is CommandHandlingResult.Handled -> {
+        val outcome = when (pipelineOutcome) {
+            ActionPipelineOutcome.DuplicateSuppressed ->
+                return BackgroundExecutionOutcome("", "DUPLICATE SUPPRESSED")
+
+            is ActionPipelineOutcome.Executed -> {
+                val deviceResult = pipelineOutcome.result
                 localRepository.logMessage(
                     role = MessageRole.ARUSHI,
                     text = deviceResult.replyText,
                     source = ResponseSource.DEVICE_ACTION,
                     actionTag = deviceResult.actionTag,
+                    responseTimeMs = pipelineOutcome.durationMs,
                 )
                 if (deviceResult.missingPermission != null) {
                     val openAppIntent = Intent(appContext, MainActivity::class.java).apply {
@@ -398,7 +376,7 @@ class BackgroundCommandRunner(context: Context) {
                         body = deviceResult.replyText,
                         targetIntent = openAppIntent,
                     )
-                } else if (deviceResult.appLaunchSucceeded == false) {
+                } else if (deviceResult.appLaunchSucceeded == false && pendingLaunchIntent != null) {
                     pendingLaunchIntent?.let { launchIntent ->
                         postBackgroundActionNotification(
                             title = appContext.getString(R.string.bg_action_ready_title),
@@ -407,27 +385,15 @@ class BackgroundCommandRunner(context: Context) {
                         )
                     }
                 }
-                if (deviceResult.targetAppLabel != null && prefs.appLaunchAnnouncementEnabled) {
-                    spokenResponseOverride = VoiceAnnouncementFormatter.formatAppAfterLaunch(
-                        appName = deviceResult.targetAppLabel,
-                        succeeded = deviceResult.appLaunchSucceeded == true,
-                        language = prefs.appLanguage,
-                    )
-                } else if (isPreAcknowledgedDeviceAction) {
-                    spokenResponseOverride = VoiceAnnouncementFormatter.formatWorkCompleted(
-                        language = prefs.appLanguage,
-                        resultText = deviceResult.replyText,
-                    )
-                }
-                val keepOpen = deviceResult.targetAppLabel == null && deviceResult.actionTag != "PHONE CALL"
+                spokenResponseOverride = pipelineOutcome.verifiedSpokenReply
                 BackgroundExecutionOutcome(
                     replyText = deviceResult.replyText,
                     actionTag = deviceResult.actionTag,
-                    shouldKeepConversationOpen = keepOpen,
+                    shouldKeepConversationOpen = pipelineOutcome.shouldKeepConversationOpen,
                 )
             }
 
-            CommandHandlingResult.NotDeviceCommand -> {
+            is ActionPipelineOutcome.NotDeviceAction -> {
                 executeAiFallbackInBackground(cleaned, prefs)
             }
         }

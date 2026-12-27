@@ -69,8 +69,13 @@ class VoiceEngineManager(
     val state: StateFlow<VoiceEngineState> = _state.asStateFlow()
 
     private var speechRecognizer: SpeechRecognizer? = null
+    private var instantiatedOffline: Boolean? = null
+    private var onDeviceLanguageErrorFallback: Boolean = false
     private var textToSpeech: TextToSpeech? = null
     private var audioFocusRequest: AudioFocusRequest? = null
+
+    @Volatile
+    private var allowActiveSpeechUntilMs: Long = 0L
 
     @Volatile
     private var handsFreeEnabled: Boolean = false
@@ -505,10 +510,21 @@ class VoiceEngineManager(
             mainHandler.removeCallbacks(pendingRearmRunnable)
             endConversationSessionInternal()
             stopListening()
-            stopSpeaking()
+            // Keep verified app-launch confirmation TTS speaking instead of cutting it off onPause.
+            if (System.currentTimeMillis() > allowActiveSpeechUntilMs) {
+                stopSpeaking()
+            }
         } else if (!prevForeground && handsFreeEnabled && micPermissionGranted && !_state.value.isSpeaking) {
             scheduleRearmIfReady(delayMs = 300L)
         }
+    }
+
+    /**
+     * Allows an active verified confirmation utterance (e.g. "YouTube is now open.")
+     * to finish speaking smoothly right after startActivity() triggers MainActivity.onPause().
+     */
+    fun preserveSpeechDuringAppLaunch(durationMs: Long = 4_500L) {
+        allowActiveSpeechUntilMs = System.currentTimeMillis() + durationMs
     }
 
     fun setHandsFreeMode(enabled: Boolean) {
@@ -686,13 +702,13 @@ class VoiceEngineManager(
             return
         }
 
+        // Synchronously release background wake-word mic before starting foreground capture.
+        WakeWordServiceCoordinator.pauseForAppCaptureImmediately(appContext)
         stopSpeakingInternal()
 
-        val offline = isDeviceOffline()
-        if (speechRecognizer == null) {
-            speechRecognizer = createRecognizerInstance(systemReady, onDeviceReady, offline).apply {
-                setRecognitionListener(createRecognitionListener())
-            }
+        val offline = isDeviceOffline() && !onDeviceLanguageErrorFallback
+        if (speechRecognizer == null || instantiatedOffline != offline) {
+            recreateRecognizerQuietly(systemReady, onDeviceReady, offline)
         }
 
         val completeSilenceMs = if (isFollowUp) {
@@ -715,7 +731,7 @@ class VoiceEngineManager(
             putExtra(RecognizerIntent.EXTRA_LANGUAGE, appLanguage.recognitionTag)
             putExtra(RecognizerIntent.EXTRA_LANGUAGE_PREFERENCE, appLanguage.recognitionTag)
             putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
-            putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 1)
+            putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 5)
             putExtra(RecognizerIntent.EXTRA_PREFER_OFFLINE, offline)
             putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, completeSilenceMs)
             putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS, possibleSilenceMs)
@@ -742,6 +758,7 @@ class VoiceEngineManager(
             speechRecognizer?.startListening(intent)
         }.onFailure { err ->
             beepSuppressor.restoreNow()
+            destroyRecognizerQuietly()
             endConversationSessionInternal()
             _state.update {
                 it.copy(
@@ -750,6 +767,27 @@ class VoiceEngineManager(
                 )
             }
         }
+    }
+
+    private fun recreateRecognizerQuietly(
+        systemReady: Boolean,
+        onDeviceReady: Boolean,
+        offline: Boolean,
+    ) {
+        destroyRecognizerQuietly()
+        speechRecognizer = createRecognizerInstance(systemReady, onDeviceReady, offline).apply {
+            setRecognitionListener(createRecognitionListener())
+        }
+        instantiatedOffline = offline
+    }
+
+    private fun destroyRecognizerQuietly() {
+        runCatching {
+            speechRecognizer?.cancel()
+            speechRecognizer?.destroy()
+        }
+        speechRecognizer = null
+        instantiatedOffline = null
     }
 
     private fun createRecognizerInstance(
@@ -1067,6 +1105,24 @@ class VoiceEngineManager(
                     return
                 }
 
+                // Recover cleanly from stuck / busy / language-unavailable recognizers
+                if ((error == 12 || error == 13) && instantiatedOffline == true &&
+                    SpeechRecognizer.isRecognitionAvailable(appContext)
+                ) {
+                    onDeviceLanguageErrorFallback = true
+                    destroyRecognizerQuietly()
+                    if (isInForeground && hasAudioPermission) {
+                        _state.update { it.copy(isListening = false, rmsDb = 0f, voiceError = null) }
+                        scheduleRearmIfReady(delayMs = 260L)
+                        return
+                    }
+                } else if (error == SpeechRecognizer.ERROR_RECOGNIZER_BUSY ||
+                    error == SpeechRecognizer.ERROR_AUDIO ||
+                    error == SpeechRecognizer.ERROR_CLIENT
+                ) {
+                    destroyRecognizerQuietly()
+                }
+
                 endConversationSessionInternal()
 
                 val message = when (error) {
@@ -1084,7 +1140,9 @@ class VoiceEngineManager(
                     } else {
                         "Listening timed out. Tap the Voice Core to try again."
                     }
-                    SpeechRecognizer.ERROR_RECOGNIZER_BUSY -> "Voice recognizer is busy."
+                    SpeechRecognizer.ERROR_RECOGNIZER_BUSY -> "Voice recognizer was busy. Please tap Core again."
+                    12 -> "Selected speech language is not supported on this device."
+                    13 -> "Offline speech pack unavailable for this language."
                     else -> "Voice input stopped (code $error)."
                 }
                 _state.update {
@@ -1101,8 +1159,12 @@ class VoiceEngineManager(
                 consecutiveSilentFailures = 0
                 val wasFollowUp = currentListeningIsFollowUp
                 currentListeningIsFollowUp = false
-                val matches = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
-                val spokenText = matches?.firstOrNull()?.trim().orEmpty()
+                val matches = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION).orEmpty()
+                val spokenText = matches
+                    .map { it.trim() }
+                    .filter { it.isNotBlank() }
+                    .firstOrNull { com.example.device.OfflineCommandParser.parseControlCommand(it) != null }
+                    ?: matches.firstOrNull()?.trim().orEmpty()
                 _state.update {
                     it.copy(
                         isListening = false,

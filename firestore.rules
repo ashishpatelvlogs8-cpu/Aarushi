@@ -1,0 +1,235 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Global safety net — deny everything by default.
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // --- Shared Hardened Primitives ---
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isValidTimestamp(ts) {
+      return ts is timestamp && ts <= request.time;
+    }
+
+    // --- Entity Validation Blueprints ---
+    function isValidUserProfile(data) {
+      return data.userId is string && data.userId == request.auth.uid &&
+             data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 80 &&
+             data.username is string && data.username.size() >= 3 && data.username.size() <= 32 &&
+             data.edition is string && data.edition in ['PLAY', 'FULL'] &&
+             data.accessVerified is bool &&
+             (!('photoUrl' in data) || (data.photoUrl is string && data.photoUrl.size() <= 512)) &&
+             (!('email' in data) || (data.email is string && data.email.size() <= 160)) &&
+             (!('accessKeyLastFour' in data) || (data.accessKeyLastFour is string && data.accessKeyLastFour.size() <= 8)) &&
+             (!('accessKeyHash' in data) || (data.accessKeyHash is string && data.accessKeyHash.size() <= 128 && isValidId(data.accessKeyHash))) &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidPublicProfile(data) {
+      return data.userId is string && data.userId == request.auth.uid &&
+             data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 80 &&
+             data.username is string && data.username.size() >= 3 && data.username.size() <= 32 &&
+             (!('photoUrl' in data) || (data.photoUrl is string && data.photoUrl.size() <= 512)) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidAccessKey(data) {
+      return data.active is bool &&
+             data.tier is string && data.tier.size() >= 1 && data.tier.size() <= 32 &&
+             (!('redeemedByUid' in data) || (data.redeemedByUid is string && data.redeemedByUid.size() <= 128)) &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidVoiceRoom(data) {
+      return data.hostUid is string && data.hostUid.size() >= 1 && data.hostUid.size() <= 128 &&
+             data.hostName is string && data.hostName.size() >= 1 && data.hostName.size() <= 80 &&
+             data.title is string && data.title.size() >= 1 && data.title.size() <= 80 &&
+             (!('description' in data) || (data.description is string && data.description.size() <= 240)) &&
+             data.roomCode is string && data.roomCode.size() >= 4 && data.roomCode.size() <= 16 &&
+             data.status is string && data.status in ['OPEN', 'CLOSED'] &&
+             data.memberCount is int && data.memberCount >= 0 && data.memberCount <= 50 &&
+             data.maxMembers is int && data.maxMembers >= 2 && data.maxMembers <= 50 &&
+             data.audioRecorded is bool && data.audioRecorded == false &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidParticipant(data, roomId) {
+      return data.userId is string && data.userId.size() >= 1 && data.userId.size() <= 128 &&
+             data.roomId is string && data.roomId == roomId &&
+             data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 80 &&
+             data.username is string && data.username.size() >= 3 && data.username.size() <= 32 &&
+             (!('photoUrl' in data) || (data.photoUrl is string && data.photoUrl.size() <= 512)) &&
+             data.muted is bool &&
+             data.speaking is bool &&
+             data.audioLevel is number && data.audioLevel >= 0 && data.audioLevel <= 1 &&
+             isValidTimestamp(data.joinedAt) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    // 1. Private User Account Profile (owner-only; isolates PII email)
+    match /users/{userId} {
+      allow get: if isSignedIn() && isValidId(userId) && request.auth.uid == userId;
+      allow list: if isSignedIn() && resource.data.userId == request.auth.uid;
+
+      allow create: if isSignedIn() &&
+                       isValidId(userId) &&
+                       request.auth.uid == userId &&
+                       incoming().keys().hasAll(['userId', 'displayName', 'username', 'edition', 'accessVerified', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['userId', 'displayName', 'username', 'photoUrl', 'email', 'edition', 'accessVerified', 'accessKeyLastFour', 'createdAt', 'updatedAt']) &&
+                       incoming().accessVerified == false &&
+                       incoming().edition == 'PLAY' &&
+                       isValidUserProfile(incoming());
+
+      allow update: if isSignedIn() &&
+                       isValidId(userId) &&
+                       request.auth.uid == userId &&
+                       isValidUserProfile(incoming()) &&
+                       incoming().userId == existing().userId &&
+                       incoming().createdAt == existing().createdAt && (
+                         // Standard profile edit (cannot self-upgrade edition or accessVerified)
+                         (incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'username', 'photoUrl', 'updatedAt']) &&
+                          incoming().edition == existing().edition &&
+                          incoming().accessVerified == existing().accessVerified) ||
+                         // Access Key verification update (must reference an active redeemed key owned by this user)
+                         (incoming().diff(existing()).affectedKeys().hasOnly(['edition', 'accessVerified', 'accessKeyLastFour', 'accessKeyHash', 'updatedAt']) &&
+                          incoming().edition == 'FULL' &&
+                          incoming().accessVerified == true &&
+                          ('accessKeyHash' in incoming()) &&
+                          isValidId(incoming().accessKeyHash) &&
+                          getAfter(/databases/$(database)/documents/access_keys/$(incoming().accessKeyHash)).data.active == true &&
+                          getAfter(/databases/$(database)/documents/access_keys/$(incoming().accessKeyHash)).data.redeemedByUid == request.auth.uid)
+                       );
+
+      allow delete: if isSignedIn() && isValidId(userId) && request.auth.uid == userId;
+    }
+
+    // 2. Public Profile Card (no email/PII; visible to signed-in users for Voice Rooms)
+    match /public_profiles/{userId} {
+      allow get: if isSignedIn() && isValidId(userId);
+      allow list: if false;
+
+      allow create: if isSignedIn() &&
+                       isValidId(userId) &&
+                       request.auth.uid == userId &&
+                       incoming().keys().hasAll(['userId', 'displayName', 'username', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['userId', 'displayName', 'username', 'photoUrl', 'updatedAt']) &&
+                       isValidPublicProfile(incoming());
+
+      allow update: if isSignedIn() &&
+                       isValidId(userId) &&
+                       request.auth.uid == userId &&
+                       isValidPublicProfile(incoming()) &&
+                       incoming().userId == existing().userId &&
+                       incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'username', 'photoUrl', 'updatedAt']);
+
+      allow delete: if isSignedIn() && isValidId(userId) && request.auth.uid == userId;
+    }
+
+    // 3. Full Edition Access Keys (non-listable, keyed by SHA-256 hash)
+    match /access_keys/{keyId} {
+      allow get: if isSignedIn() && isValidId(keyId);
+      allow list: if false;
+      allow create: if false;
+      allow delete: if false;
+
+      allow update: if isSignedIn() &&
+                       isValidId(keyId) &&
+                       isValidAccessKey(incoming()) &&
+                       existing().active == true &&
+                       (!('redeemedByUid' in existing()) || existing().redeemedByUid == request.auth.uid) &&
+                       incoming().active == existing().active &&
+                       incoming().tier == existing().tier &&
+                       incoming().createdAt == existing().createdAt &&
+                       incoming().redeemedByUid == request.auth.uid &&
+                       incoming().diff(existing()).affectedKeys().hasOnly(['redeemedByUid', 'updatedAt']);
+    }
+
+    // 4. Live Voice Rooms (audioRecorded strictly enforced false)
+    match /voice_rooms/{roomId} {
+      allow get: if isSignedIn() && isValidId(roomId);
+      allow list: if isSignedIn() && (resource.data.status == 'OPEN' || resource.data.hostUid == request.auth.uid);
+
+      allow create: if isSignedIn() &&
+                       isValidId(roomId) &&
+                       incoming().hostUid == request.auth.uid &&
+                       incoming().status == 'OPEN' &&
+                       incoming().keys().hasAll(['hostUid', 'hostName', 'title', 'roomCode', 'status', 'memberCount', 'maxMembers', 'audioRecorded', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['hostUid', 'hostName', 'title', 'description', 'roomCode', 'status', 'memberCount', 'maxMembers', 'audioRecorded', 'createdAt', 'updatedAt']) &&
+                       isValidVoiceRoom(incoming());
+
+      allow update: if isSignedIn() &&
+                       isValidId(roomId) &&
+                       isValidVoiceRoom(incoming()) &&
+                       incoming().hostUid == existing().hostUid &&
+                       incoming().roomCode == existing().roomCode &&
+                       incoming().createdAt == existing().createdAt &&
+                       incoming().audioRecorded == false && (
+                         // Host can edit room details or close room (terminal state: cannot reopen CLOSED)
+                         (existing().hostUid == request.auth.uid &&
+                          existing().status == 'OPEN' &&
+                          incoming().diff(existing()).affectedKeys().hasOnly(['title', 'description', 'status', 'memberCount', 'maxMembers', 'updatedAt'])) ||
+                         // Signed-in participant updating live member count while room is OPEN
+                         (existing().status == 'OPEN' &&
+                          incoming().status == 'OPEN' &&
+                          incoming().diff(existing()).affectedKeys().hasOnly(['memberCount', 'updatedAt']))
+                       );
+
+      allow delete: if isSignedIn() && isValidId(roomId) && existing().hostUid == request.auth.uid;
+
+      // 5. Voice Room Participants (presence + live mic meter only; never records audio)
+      match /participants/{participantId} {
+        allow get: if isSignedIn() && isValidId(roomId) && isValidId(participantId);
+        allow list: if isSignedIn() && resource.data.roomId == roomId;
+
+        allow create: if isSignedIn() &&
+                         isValidId(roomId) &&
+                         isValidId(participantId) &&
+                         participantId == request.auth.uid &&
+                         incoming().userId == request.auth.uid &&
+                         incoming().keys().hasAll(['userId', 'roomId', 'displayName', 'username', 'muted', 'speaking', 'audioLevel', 'joinedAt', 'updatedAt']) &&
+                         incoming().keys().hasOnly(['userId', 'roomId', 'displayName', 'username', 'photoUrl', 'muted', 'speaking', 'audioLevel', 'joinedAt', 'updatedAt']) &&
+                         isValidParticipant(incoming(), roomId) &&
+                         existsAfter(/databases/$(database)/documents/voice_rooms/$(roomId)) &&
+                         getAfter(/databases/$(database)/documents/voice_rooms/$(roomId)).data.status == 'OPEN';
+
+        allow update: if isSignedIn() &&
+                         isValidId(roomId) &&
+                         isValidId(participantId) &&
+                         participantId == request.auth.uid &&
+                         existing().userId == request.auth.uid &&
+                         isValidParticipant(incoming(), roomId) &&
+                         incoming().userId == existing().userId &&
+                         incoming().roomId == existing().roomId &&
+                         incoming().joinedAt == existing().joinedAt &&
+                         incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'username', 'photoUrl', 'muted', 'speaking', 'audioLevel', 'updatedAt']);
+
+        allow delete: if isSignedIn() &&
+                         isValidId(roomId) &&
+                         isValidId(participantId) &&
+                         (participantId == request.auth.uid ||
+                          get(/databases/$(database)/documents/voice_rooms/$(roomId)).data.hostUid == request.auth.uid);
+      }
+    }
+  }
+}

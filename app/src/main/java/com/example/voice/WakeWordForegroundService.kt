@@ -83,12 +83,18 @@ object WakeWordServiceCoordinator {
     val events: SharedFlow<WakeWordEvent> = _events.asSharedFlow()
 
     private val uiObserverActive = AtomicBoolean(false)
+    @Volatile
+    private var immediatePauseCallback: (() -> Unit)? = null
 
     fun setUiObserverActive(active: Boolean) {
         uiObserverActive.set(active)
     }
 
     fun isUiObserverActive(): Boolean = uiObserverActive.get()
+
+    internal fun registerImmediatePauseCallback(callback: (() -> Unit)?) {
+        immediatePauseCallback = callback
+    }
 
     internal fun updateState(transform: (WakeWordServiceState) -> WakeWordServiceState) {
         _serviceState.update(transform)
@@ -133,6 +139,26 @@ object WakeWordServiceCoordinator {
 
     fun pauseForAppCapture(context: Context) {
         if (!_serviceState.value.isServiceRunning || _serviceState.value.isPausedForAppCapture) return
+        immediatePauseCallback?.invoke()
+        val intent = Intent(context, WakeWordForegroundService::class.java).apply {
+            action = WakeWordForegroundService.ACTION_PAUSE
+        }
+        runCatching { context.applicationContext.startService(intent) }
+    }
+
+    /**
+     * Synchronously releases background AudioRecord/SpeechRecognizer right before foreground
+     * voice capture starts, avoiding ERROR_AUDIO / ERROR_RECOGNIZER_BUSY mic contention.
+     */
+    fun pauseForAppCaptureImmediately(context: Context) {
+        if (!_serviceState.value.isServiceRunning) return
+        immediatePauseCallback?.invoke()
+        _serviceState.update {
+            it.copy(
+                isHotwordListening = false,
+                isPausedForAppCapture = true,
+            )
+        }
         val intent = Intent(context, WakeWordForegroundService::class.java).apply {
             action = WakeWordForegroundService.ACTION_PAUSE
         }
@@ -375,6 +401,16 @@ class WakeWordForegroundService : Service() {
         configuredLanguageTag = persisted.languageTag
         configuredOfflineMode = persisted.offlineMode
         backgroundRunner.setOnBeforeSpeakListener { beepSuppressor.restoreNow() }
+        WakeWordServiceCoordinator.registerImmediatePauseCallback {
+            mainHandler.post {
+                if (!isDestroyed) {
+                    isPausedForCapture = true
+                    isCapturingDirectCommand = false
+                    stopStandbyListeners()
+                }
+            }
+            vadMonitor.stop()
+        }
         cancelWatchdogReviveAlarm()
         createNotificationChannel()
         registerConnectivityMonitor()
@@ -711,6 +747,7 @@ class WakeWordForegroundService : Service() {
     }
 
     private fun ensureForegroundPromoted() {
+        if (!hasMicPermission()) return
         runCatching {
             val fgsType = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
                 ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE
@@ -1222,87 +1259,100 @@ class WakeWordForegroundService : Service() {
 
     private fun executeAutonomousCommandInBackground(commandText: String) {
         serviceScope.launch {
-            val persisted = WakeWordKeepAliveStore.loadConfig(this@WakeWordForegroundService)
-            val language = persisted.resolvedLanguage
-
-            val endRequested = ContinuousConversationPolicy.isExplicitEndConversationPhrase(commandText) ||
-                (persisted.effectiveContinuousConversation && ContinuousConversationPolicy.isConversationEndPhrase(commandText))
-            if (endRequested) {
-                isBackgroundConversationActive = false
-                backgroundConversationTurns = 0
-                if (persisted.effectiveAutoSpeak) {
-                    isBackgroundSpeaking = true
-                    try {
-                        backgroundRunner.speakAndAwaitCompletion(
-                            rawText = ContinuousConversationPolicy.closingReplyFor(language),
-                            language = language,
-                            rate = persisted.speechRate,
-                            pitch = persisted.voicePitch,
-                            volume = persisted.voiceVolume,
-                            preferFemaleVoice = persisted.effectivePreferFemaleVoice,
-                            preferredVoiceName = persisted.preferredVoiceName,
-                        )
-                    } finally {
-                        isBackgroundSpeaking = false
-                        backgroundSpeechFinishedAtMs = System.currentTimeMillis()
-                    }
-                }
-                resumeHotwordLoopFromBackgroundTask()
-                return@launch
-            }
-
-            isBackgroundSpeaking = true
-            var outcome: BackgroundExecutionOutcome? = null
+            var handedOff = false
             try {
-                runCatching {
-                    outcome = backgroundRunner.executeCommand(commandText)
-                    val shortSnippet = outcome?.replyText?.lineSequence()?.firstOrNull()?.take(72).orEmpty()
-                    if (shortSnippet.isNotBlank() && !isDestroyed) {
-                        updateNotification(subtitle = shortSnippet)
+                val persisted = WakeWordKeepAliveStore.loadConfig(this@WakeWordForegroundService)
+                val language = persisted.resolvedLanguage
+
+                val endRequested = ContinuousConversationPolicy.isExplicitEndConversationPhrase(commandText) ||
+                    (persisted.effectiveContinuousConversation && ContinuousConversationPolicy.isConversationEndPhrase(commandText))
+                if (endRequested) {
+                    isBackgroundConversationActive = false
+                    backgroundConversationTurns = 0
+                    if (persisted.effectiveAutoSpeak) {
+                        isBackgroundSpeaking = true
+                        try {
+                            backgroundRunner.speakAndAwaitCompletion(
+                                rawText = ContinuousConversationPolicy.closingReplyFor(language),
+                                language = language,
+                                rate = persisted.speechRate,
+                                pitch = persisted.voicePitch,
+                                volume = persisted.voiceVolume,
+                                preferFemaleVoice = persisted.effectivePreferFemaleVoice,
+                                preferredVoiceName = persisted.preferredVoiceName,
+                            )
+                        } finally {
+                            isBackgroundSpeaking = false
+                            backgroundSpeechFinishedAtMs = System.currentTimeMillis()
+                        }
                     }
+                    handedOff = true
+                    resumeHotwordLoopFromBackgroundTask()
+                    return@launch
+                }
+
+                isBackgroundSpeaking = true
+                var outcome: BackgroundExecutionOutcome? = null
+                try {
+                    runCatching {
+                        outcome = backgroundRunner.executeCommand(commandText)
+                        val shortSnippet = outcome?.replyText?.lineSequence()?.firstOrNull()?.take(72).orEmpty()
+                        if (shortSnippet.isNotBlank() && !isDestroyed) {
+                            updateNotification(subtitle = shortSnippet)
+                        }
+                    }
+                } finally {
+                    isBackgroundSpeaking = false
+                    backgroundSpeechFinishedAtMs = System.currentTimeMillis()
+                }
+
+                val latestConfig = WakeWordKeepAliveStore.loadConfig(this@WakeWordForegroundService)
+                val canContinueFollowUp = !isDestroyed &&
+                    !isMutedByUser &&
+                    !isPausedForCall &&
+                    !WakeWordServiceCoordinator.isUiObserverActive() &&
+                    latestConfig.effectiveContinuousConversation &&
+                    (outcome?.shouldKeepConversationOpen == true) &&
+                    backgroundConversationTurns < ContinuousConversationPolicy.MAX_CONSECUTIVE_FOLLOWUP_TURNS
+
+                if (canContinueFollowUp) {
+                    isBackgroundConversationActive = true
+                    backgroundConversationTurns += 1
+                    if (latestConfig.effectiveAutoSpeak) {
+                        isBackgroundSpeaking = true
+                        try {
+                            val followUpPrompt = VoiceAnnouncementFormatter.formatConversationFollowUpPrompt(
+                                latestConfig.resolvedLanguage,
+                            )
+                            backgroundRunner.speakAndAwaitCompletion(
+                                rawText = followUpPrompt,
+                                language = latestConfig.resolvedLanguage,
+                                rate = latestConfig.speechRate,
+                                pitch = latestConfig.voicePitch,
+                                volume = latestConfig.voiceVolume,
+                                preferFemaleVoice = latestConfig.effectivePreferFemaleVoice,
+                                preferredVoiceName = latestConfig.preferredVoiceName,
+                            )
+                        } finally {
+                            isBackgroundSpeaking = false
+                            backgroundSpeechFinishedAtMs = System.currentTimeMillis()
+                        }
+                    }
+                    handedOff = true
+                    startDirectCommandCaptureInternal()
+                } else {
+                    isBackgroundConversationActive = false
+                    backgroundConversationTurns = 0
+                    handedOff = true
+                    resumeHotwordLoopFromBackgroundTask()
                 }
             } finally {
-                isBackgroundSpeaking = false
-                backgroundSpeechFinishedAtMs = System.currentTimeMillis()
-            }
-
-            val latestConfig = WakeWordKeepAliveStore.loadConfig(this@WakeWordForegroundService)
-            val canContinueFollowUp = !isDestroyed &&
-                !isMutedByUser &&
-                !isPausedForCall &&
-                !WakeWordServiceCoordinator.isUiObserverActive() &&
-                latestConfig.effectiveContinuousConversation &&
-                (outcome?.shouldKeepConversationOpen == true) &&
-                backgroundConversationTurns < ContinuousConversationPolicy.MAX_CONSECUTIVE_FOLLOWUP_TURNS
-
-            if (canContinueFollowUp) {
-                isBackgroundConversationActive = true
-                backgroundConversationTurns += 1
-                if (latestConfig.effectiveAutoSpeak) {
-                    isBackgroundSpeaking = true
-                    try {
-                        val followUpPrompt = VoiceAnnouncementFormatter.formatConversationFollowUpPrompt(
-                            latestConfig.resolvedLanguage,
-                        )
-                        backgroundRunner.speakAndAwaitCompletion(
-                            rawText = followUpPrompt,
-                            language = latestConfig.resolvedLanguage,
-                            rate = latestConfig.speechRate,
-                            pitch = latestConfig.voicePitch,
-                            volume = latestConfig.voiceVolume,
-                            preferFemaleVoice = latestConfig.effectivePreferFemaleVoice,
-                            preferredVoiceName = latestConfig.preferredVoiceName,
-                        )
-                    } finally {
-                        isBackgroundSpeaking = false
-                        backgroundSpeechFinishedAtMs = System.currentTimeMillis()
-                    }
+                if (!handedOff && !isDestroyed) {
+                    isBackgroundSpeaking = false
+                    isCapturingDirectCommand = false
+                    isPausedForCapture = false
+                    resumeHotwordLoopFromBackgroundTask()
                 }
-                startDirectCommandCaptureInternal()
-            } else {
-                isBackgroundConversationActive = false
-                backgroundConversationTurns = 0
-                resumeHotwordLoopFromBackgroundTask()
             }
         }
     }
@@ -1542,6 +1592,7 @@ class WakeWordForegroundService : Service() {
         isCapturingDirectCommand = false
         isBackgroundConversationActive = false
         backgroundConversationTurns = 0
+        WakeWordServiceCoordinator.registerImmediatePauseCallback(null)
         connectivityCallback?.let { cb ->
             val cm = getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
             runCatching { cm?.unregisterNetworkCallback(cb) }
