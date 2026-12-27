@@ -1,0 +1,6 @@
+{
+  "name": "Arushi",
+  "description": "JARVIS-style personal AI voice assistant with hands-free speech recognition and voice synthesis.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
