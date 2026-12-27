@@ -386,6 +386,42 @@ class OfflineCommandParserTest {
     }
 
     @Test
+    fun parsesAiAssistantApps() {
+        assertEquals(
+            OfflineCommand.LaunchApp(target = com.example.device.LaunchAppTarget.CHATGPT, searchQuery = null),
+            OfflineCommandParser.parseControlCommand("Open ChatGPT"),
+        )
+        assertEquals(
+            OfflineCommand.LaunchApp(target = com.example.device.LaunchAppTarget.GROQ, searchQuery = null),
+            OfflineCommandParser.parseControlCommand("Open Groq"),
+        )
+        assertEquals(
+            OfflineCommand.LaunchApp(target = com.example.device.LaunchAppTarget.ELEVENLABS, searchQuery = null),
+            OfflineCommandParser.parseControlCommand("Open ElevenLabs"),
+        )
+        assertEquals(
+            OfflineCommand.LaunchApp(target = com.example.device.LaunchAppTarget.MANUS_AI, searchQuery = null),
+            OfflineCommandParser.parseControlCommand("Open Manus AI"),
+        )
+        assertEquals(
+            OfflineCommand.LaunchApp(target = com.example.device.LaunchAppTarget.CHATGPT, searchQuery = null),
+            OfflineCommandParser.parseControlCommand("चैटजीपीटी खोलो"),
+        )
+        assertEquals(
+            OfflineCommand.LaunchApp(target = com.example.device.LaunchAppTarget.GROQ, searchQuery = null),
+            OfflineCommandParser.parseControlCommand("Groq चालू करें"),
+        )
+        assertEquals(
+            OfflineCommand.LaunchApp(target = com.example.device.LaunchAppTarget.ELEVENLABS, searchQuery = null),
+            OfflineCommandParser.parseControlCommand("इलेवनलैब्स खोलो"),
+        )
+        assertEquals(
+            OfflineCommand.LaunchApp(target = com.example.device.LaunchAppTarget.MANUS_AI, searchQuery = null),
+            OfflineCommandParser.parseControlCommand("मैनस एआई खोलो"),
+        )
+    }
+
+    @Test
     fun parsesMakeCallByNameAndNumberCommands() {
         assertEquals(
             OfflineCommand.MakeCall(target = "राहुल"),

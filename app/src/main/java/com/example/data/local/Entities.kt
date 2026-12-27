@@ -75,3 +75,17 @@ data class UpdateAnnouncementEntity(
     val source: com.example.update.UpdateSource = com.example.update.UpdateSource.LOCAL_ADMIN,
     val sha256: String = "",
 )
+
+@Entity(tableName = "daily_reminders")
+data class DailyReminderEntity(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val title: String,
+    val timeHour: Int,
+    val timeMinute: Int,
+    val isCompleted: Boolean = false,
+    val isReminderEnabled: Boolean = true,
+    val repeatDaily: Boolean = true,
+    val category: String = "Routine",
+    val createdAtMs: Long = System.currentTimeMillis(),
+)
+

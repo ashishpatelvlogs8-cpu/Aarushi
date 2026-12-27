@@ -2,6 +2,7 @@ package com.example.ui
 
 import android.Manifest
 import android.app.Application
+import android.content.Context
 import android.content.Intent
 import android.util.Log
 import androidx.lifecycle.AndroidViewModel
@@ -11,6 +12,7 @@ import com.example.data.ai.FirebaseArushiAiRepository
 import com.example.data.local.ArushiDatabase
 import com.example.data.local.ArushiLocalRepository
 import com.example.data.local.ChatMessageEntity
+import com.example.data.local.DailyReminderEntity
 import com.example.data.local.HistoryFilterType
 import com.example.data.local.HistorySearchCriteria
 import com.example.data.local.HistoryTimeRange
@@ -29,6 +31,7 @@ import com.example.data.preferences.VoiceBiometricRepository
 import com.example.data.preferences.VoicePreferences
 import com.example.data.preferences.VoicePreferencesRepository
 import com.example.device.CommandHandlingResult
+import com.example.device.DailyReminderScheduler
 import com.example.device.DeviceCommandEngine
 import com.example.device.DeviceTelemetry
 import com.example.device.EntertainmentAssistant
@@ -151,6 +154,7 @@ data class ArushiHudUiState(
     val notes: List<MemoryNoteEntity> = emptyList(),
     val shortcuts: List<QuickShortcutEntity> = emptyList(),
     val routines: List<VoiceRoutineEntity> = emptyList(),
+    val reminders: List<DailyReminderEntity> = emptyList(),
     val routineExecutionProgress: RoutineExecutionProgress? = null,
     val streamingReplyText: String? = null,
     val aiErrorMessage: String? = null,
@@ -222,6 +226,7 @@ class ArushiViewModel(application: Application) : AndroidViewModel(application) 
         memoryNoteDao = database.memoryNoteDao(),
         quickShortcutDao = database.quickShortcutDao(),
         voiceRoutineDao = database.voiceRoutineDao(),
+        dailyReminderDao = database.dailyReminderDao(),
     )
     private val preferencesRepository = VoicePreferencesRepository(application)
     private val biometricRepository = VoiceBiometricRepository(application)
@@ -360,7 +365,18 @@ class ArushiViewModel(application: Application) : AndroidViewModel(application) 
                 )
             }
             localRepository.ensureDefaultShortcutsSeeded(initialLang)
+            val appFlags = getApplication<Application>().getSharedPreferences("arushi_app_flags", Context.MODE_PRIVATE)
+            if (!appFlags.getBoolean("ai_app_shortcuts_v1_seeded", false)) {
+                localRepository.ensureAiAppShortcutsSeeded()
+                appFlags.edit().putBoolean("ai_app_shortcuts_v1_seeded", true).apply()
+            }
             localRepository.ensureDefaultRoutinesSeeded(initialLang)
+            localRepository.ensureDefaultRemindersSeeded(initialLang)
+            localRepository.getAllRemindersOnce().forEach { reminder ->
+                if (reminder.isReminderEnabled) {
+                    DailyReminderScheduler.schedule(getApplication(), reminder)
+                }
+            }
             WakeWordServiceCoordinator.probeOfflineSpeechSupport(
                 getApplication(),
                 initialLang.recognitionTag,
@@ -547,6 +563,7 @@ class ArushiViewModel(application: Application) : AndroidViewModel(application) 
         verifyUiStateFlow,
         ownerGuardSnapshotFlow,
         updateSnapshotFlow,
+        localRepository.reminders,
     ) { values ->
         val voice = values[0] as VoiceEngineState
         val wakeWord = values[1] as WakeWordServiceState
@@ -574,6 +591,8 @@ class ArushiViewModel(application: Application) : AndroidViewModel(application) 
         val verifyUi = values[18] as BiometricVerificationUiState
         val guardSnapshot = values[19] as OwnerGuardSnapshot
         val updateSnapshot = values[20] as UpdateUiSnapshot
+        @Suppress("UNCHECKED_CAST")
+        val reminders = values[21] as List<DailyReminderEntity>
 
         val isSessionUnlocked = biometricProfile.isSecurityArmed && unlockedUntilMs > nowMs
         val remainingLabel = if (isSessionUnlocked && unlockedUntilMs < Long.MAX_VALUE / 2L) {
@@ -604,6 +623,7 @@ class ArushiViewModel(application: Application) : AndroidViewModel(application) 
             notes = notes,
             shortcuts = shortcuts,
             routines = routines,
+            reminders = reminders,
             routineExecutionProgress = routineProgress,
             streamingReplyText = streaming,
             aiErrorMessage = aiError,
@@ -3037,6 +3057,83 @@ class ArushiViewModel(application: Application) : AndroidViewModel(application) 
     fun resetDefaultRoutines() {
         viewModelScope.launch {
             localRepository.resetDefaultRoutines(uiState.value.preferences.appLanguage)
+        }
+    }
+
+    // --- Daily Plan & Reminders ---
+
+    fun saveReminder(
+        existingId: Long? = null,
+        title: String,
+        timeHour: Int,
+        timeMinute: Int,
+        repeatDaily: Boolean = true,
+        isReminderEnabled: Boolean = true,
+        category: String = "Routine",
+    ) {
+        viewModelScope.launch {
+            val saved = localRepository.saveReminder(
+                existingId = existingId,
+                title = title,
+                timeHour = timeHour,
+                timeMinute = timeMinute,
+                repeatDaily = repeatDaily,
+                isReminderEnabled = isReminderEnabled,
+                category = category,
+            )
+            if (saved != null) {
+                if (saved.isReminderEnabled && (!saved.isCompleted || saved.repeatDaily)) {
+                    DailyReminderScheduler.schedule(getApplication(), saved)
+                } else {
+                    DailyReminderScheduler.cancel(getApplication(), saved.id)
+                }
+            }
+        }
+    }
+
+    fun toggleReminderCompleted(id: Long, completed: Boolean) {
+        viewModelScope.launch {
+            localRepository.setReminderCompleted(id, completed)
+            val updated = localRepository.getReminderById(id)
+            if (updated != null) {
+                if (updated.isReminderEnabled && (!updated.isCompleted || updated.repeatDaily)) {
+                    DailyReminderScheduler.schedule(getApplication(), updated)
+                } else {
+                    DailyReminderScheduler.cancel(getApplication(), id)
+                }
+            }
+        }
+    }
+
+    fun toggleReminderEnabled(id: Long, enabled: Boolean) {
+        viewModelScope.launch {
+            localRepository.setReminderEnabled(id, enabled)
+            val updated = localRepository.getReminderById(id)
+            if (updated != null) {
+                if (enabled) {
+                    DailyReminderScheduler.schedule(getApplication(), updated)
+                } else {
+                    DailyReminderScheduler.cancel(getApplication(), id)
+                }
+            }
+        }
+    }
+
+    fun deleteReminder(id: Long) {
+        viewModelScope.launch {
+            DailyReminderScheduler.cancel(getApplication(), id)
+            localRepository.deleteReminder(id)
+        }
+    }
+
+    fun resetDailyPlanDay() {
+        viewModelScope.launch {
+            localRepository.resetDailyPlanCompletion()
+            localRepository.getAllRemindersOnce().forEach { reminder ->
+                if (reminder.isReminderEnabled) {
+                    DailyReminderScheduler.schedule(getApplication(), reminder)
+                }
+            }
         }
     }
 

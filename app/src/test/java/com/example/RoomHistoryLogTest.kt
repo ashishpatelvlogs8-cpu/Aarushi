@@ -96,12 +96,16 @@ class RoomHistoryLogTest {
     fun `seeds default shortcuts and supports adding, editing, reordering, and deleting`() = runTest {
         repository.ensureDefaultShortcutsSeeded()
         val seeded = repository.shortcuts.first()
-        assertEquals(6, seeded.size)
+        assertEquals(10, seeded.size)
         assertEquals("Weather", seeded.first().label)
+        assertEquals(
+            listOf("ChatGPT", "Groq", "ElevenLabs", "Manus AI"),
+            seeded.takeLast(4).map { it.label },
+        )
 
         repository.addShortcut("News", "Give me top tech headlines today", "briefing")
         val afterAdd = repository.shortcuts.first()
-        assertEquals(7, afterAdd.size)
+        assertEquals(11, afterAdd.size)
         val added = afterAdd.last()
         assertEquals("News", added.label)
 
@@ -113,13 +117,15 @@ class RoomHistoryLogTest {
         assertEquals("Tech News", afterMove[afterMove.size - 2].label)
 
         repository.deleteShortcut(added.id)
-        assertEquals(6, repository.shortcuts.first().size)
+        assertEquals(10, repository.shortcuts.first().size)
 
         repository.resetDefaultShortcuts(AppLanguage.HINDI)
         val hindiDefaults = repository.shortcuts.first()
-        assertEquals(6, hindiDefaults.size)
+        assertEquals(10, hindiDefaults.size)
         assertEquals("मौसम", hindiDefaults[0].label)
         assertEquals("दैनिक ब्रीफिंग", hindiDefaults[1].label)
+        assertEquals("ChatGPT", hindiDefaults[6].label)
+        assertEquals("Manus AI", hindiDefaults[9].label)
     }
 
     @Test

@@ -157,3 +157,40 @@ interface UpdateAnnouncementDao {
     @Query("DELETE FROM update_announcements WHERE id = :id")
     suspend fun deleteById(id: Long)
 }
+
+@Dao
+interface DailyReminderDao {
+    @Query("SELECT * FROM daily_reminders ORDER BY isCompleted ASC, timeHour ASC, timeMinute ASC, id ASC")
+    fun observeReminders(): Flow<List<DailyReminderEntity>>
+
+    @Query("SELECT * FROM daily_reminders ORDER BY timeHour ASC, timeMinute ASC, id ASC")
+    suspend fun getAllOnce(): List<DailyReminderEntity>
+
+    @Query("SELECT * FROM daily_reminders WHERE id = :id LIMIT 1")
+    suspend fun getById(id: Long): DailyReminderEntity?
+
+    @Query("SELECT COUNT(*) FROM daily_reminders")
+    suspend fun getCount(): Int
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insert(reminder: DailyReminderEntity): Long
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertAll(reminders: List<DailyReminderEntity>)
+
+    @Update
+    suspend fun update(reminder: DailyReminderEntity)
+
+    @Query("UPDATE daily_reminders SET isCompleted = :completed WHERE id = :id")
+    suspend fun setCompleted(id: Long, completed: Boolean)
+
+    @Query("UPDATE daily_reminders SET isReminderEnabled = :enabled WHERE id = :id")
+    suspend fun setReminderEnabled(id: Long, enabled: Boolean)
+
+    @Query("UPDATE daily_reminders SET isCompleted = 0")
+    suspend fun resetAllCompleted()
+
+    @Query("DELETE FROM daily_reminders WHERE id = :id")
+    suspend fun deleteById(id: Long)
+}
+

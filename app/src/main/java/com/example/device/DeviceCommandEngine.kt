@@ -283,6 +283,10 @@ class DeviceCommandEngine(
         LaunchAppTarget.SETTINGS -> "Settings" to "सेटिंग्स"
         LaunchAppTarget.DISPLAY_SETTINGS -> "Display Settings" to "डिस्प्ले सेटिंग्स"
         LaunchAppTarget.LOCATION_SETTINGS -> "Location Settings" to "लोकेशन सेटिंग्स"
+        LaunchAppTarget.CHATGPT -> "ChatGPT" to "ChatGPT"
+        LaunchAppTarget.GROQ -> "Groq" to "Groq"
+        LaunchAppTarget.ELEVENLABS -> "ElevenLabs" to "ElevenLabs"
+        LaunchAppTarget.MANUS_AI -> "Manus AI" to "Manus AI"
     }
 
     suspend fun tryExecuteCommand(
@@ -416,6 +420,61 @@ class DeviceCommandEngine(
                         "Your latest saved notes:\n$summary"
                     },
                     actionTag = "MEMORY",
+                )
+            }
+        }
+
+        if (DailyReminderParser.isShowPlanQuery(trimmed)) {
+            val reminders = localRepository.getAllRemindersOnce()
+            return if (reminders.isEmpty()) {
+                CommandHandlingResult.Handled(
+                    replyText = if (isHindi) {
+                        "आपका डेली प्लान अभी खाली है। नया रिमाइंडर जोड़ने के लिए \"सुबह 7 बजे योग का रिमाइंडर लगाओ\" कहें या Routines टैब में Daily Plan खोलें।"
+                    } else {
+                        "Your daily plan is empty right now. Say \"Remind me to stretch at 7 AM\" or open Daily Plan inside the Routines tab."
+                    },
+                    actionTag = "DAILY PLAN",
+                )
+            } else {
+                val doneCount = reminders.count { it.isCompleted }
+                val summary = reminders.take(6).mapIndexed { index, item ->
+                    val statusMark = if (item.isCompleted) "✓" else "•"
+                    val timeLabel = DailyPlanTimeFormatter.formatTime12Hour(item.timeHour, item.timeMinute)
+                    "$statusMark ${index + 1}. ${item.title} ($timeLabel)"
+                }.joinToString("\n")
+                CommandHandlingResult.Handled(
+                    replyText = if (isHindi) {
+                        "आज का डेली प्लान ($doneCount/${reminders.size} पूरा):\n$summary"
+                    } else {
+                        "Today's daily plan ($doneCount/${reminders.size} done):\n$summary"
+                    },
+                    actionTag = "DAILY PLAN",
+                )
+            }
+        }
+
+        val parsedReminder = DailyReminderParser.parseAddReminder(trimmed)
+        if (parsedReminder != null) {
+            val saved = localRepository.saveReminder(
+                title = parsedReminder.title,
+                timeHour = parsedReminder.hour,
+                timeMinute = parsedReminder.minute,
+                repeatDaily = parsedReminder.repeatDaily,
+                isReminderEnabled = true,
+                category = "Routine",
+            )
+            if (saved != null) {
+                DailyReminderScheduler.schedule(context, saved)
+                val timeLabel = DailyPlanTimeFormatter.formatTime12Hour(saved.timeHour, saved.timeMinute)
+                return CommandHandlingResult.Handled(
+                    replyText = if (isHindi) {
+                        val repeatText = if (saved.repeatDaily) "रोजाना " else ""
+                        "रिमाइंडर सहेजा गया: \"${saved.title}\" (${repeatText}$timeLabel)।"
+                    } else {
+                        val repeatText = if (saved.repeatDaily) "daily at " else "at "
+                        "Reminder saved: \"${saved.title}\" ($repeatText$timeLabel)."
+                    },
+                    actionTag = "REMINDER",
                 )
             }
         }
@@ -1177,6 +1236,43 @@ class DeviceCommandEngine(
                         addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                     },
                 ),
+            )
+
+            LaunchAppTarget.CHATGPT -> Triple(
+                "ChatGPT",
+                "ChatGPT",
+                listOfNotNull(packageIntent("com.openai.chatgpt")) +
+                    Intent(Intent.ACTION_VIEW, Uri.parse("https://chatgpt.com")).apply {
+                        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                    },
+            )
+
+            LaunchAppTarget.GROQ -> Triple(
+                "Groq",
+                "Groq",
+                listOf(
+                    Intent(Intent.ACTION_VIEW, Uri.parse("https://groq.com")).apply {
+                        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                    },
+                ),
+            )
+
+            LaunchAppTarget.ELEVENLABS -> Triple(
+                "ElevenLabs",
+                "ElevenLabs",
+                listOfNotNull(packageIntent("io.elevenlabs.coreapp")) +
+                    Intent(Intent.ACTION_VIEW, Uri.parse("https://elevenlabs.io")).apply {
+                        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                    },
+            )
+
+            LaunchAppTarget.MANUS_AI -> Triple(
+                "Manus AI",
+                "Manus AI",
+                listOfNotNull(packageIntent("tech.butterfly.app")) +
+                    Intent(Intent.ACTION_VIEW, Uri.parse("https://manus.im")).apply {
+                        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                    },
             )
         }
 

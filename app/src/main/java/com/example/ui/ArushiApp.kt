@@ -689,6 +689,15 @@ fun ArushiApp(
                                 onSaveRoutine = viewModel::saveRoutine,
                                 onDeleteRoutine = viewModel::deleteRoutine,
                                 onResetDefaultRoutines = viewModel::resetDefaultRoutines,
+                                onSaveReminder = viewModel::saveReminder,
+                                onToggleReminderCompleted = viewModel::toggleReminderCompleted,
+                                onToggleReminderEnabled = viewModel::toggleReminderEnabled,
+                                onDeleteReminder = viewModel::deleteReminder,
+                                onResetDailyPlanDay = viewModel::resetDailyPlanDay,
+                                onAskAiPlanDay = { prompt ->
+                                    viewModel.submitCommand(prompt)
+                                    navigateToTab(ROUTE_HUD)
+                                },
                             )
                         }
 

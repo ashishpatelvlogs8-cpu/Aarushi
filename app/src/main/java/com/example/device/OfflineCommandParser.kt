@@ -82,6 +82,10 @@ enum class LaunchAppTarget {
     SETTINGS,
     DISPLAY_SETTINGS,
     LOCATION_SETTINGS,
+    CHATGPT,
+    GROQ,
+    ELEVENLABS,
+    MANUS_AI,
 }
 
 sealed interface OfflineCommand {
@@ -663,6 +667,10 @@ object OfflineCommandParser {
             LaunchAppTarget.DISPLAY_SETTINGS to listOf("display settings", "brightness settings", "डिस्प्ले सेटिंग", "ब्राइटनेस सेटिंग"),
             LaunchAppTarget.LOCATION_SETTINGS to listOf("location settings", "gps settings", "लोकेशन सेटिंग"),
             LaunchAppTarget.SETTINGS to listOf("device settings", "phone settings", "system settings", "open settings", "settings", "सेटिंग्स", "सेटिंग"),
+            LaunchAppTarget.CHATGPT to listOf("chatgpt", "chat gpt", "चैटजीपीटी", "चैट जीपीटी"),
+            LaunchAppTarget.GROQ to listOf("groq", "ग्रॉक", "ग्रोक"),
+            LaunchAppTarget.ELEVENLABS to listOf("elevenlabs", "eleven labs", "इलेवनलैब्स", "इलेवन लैब्स"),
+            LaunchAppTarget.MANUS_AI to listOf("manus ai", "manus", "मैनस एआई", "मैनस"),
         )
 
         for ((target, keywords) in targetMappings) {

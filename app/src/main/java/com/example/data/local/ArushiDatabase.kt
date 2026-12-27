@@ -55,8 +55,9 @@ class ArushiTypeConverters {
         QuickShortcutEntity::class,
         VoiceRoutineEntity::class,
         UpdateAnnouncementEntity::class,
+        DailyReminderEntity::class,
     ],
-    version = 6,
+    version = 7,
     exportSchema = false,
 )
 @TypeConverters(ArushiTypeConverters::class)
@@ -66,6 +67,7 @@ abstract class ArushiDatabase : RoomDatabase() {
     abstract fun quickShortcutDao(): QuickShortcutDao
     abstract fun voiceRoutineDao(): VoiceRoutineDao
     abstract fun updateAnnouncementDao(): UpdateAnnouncementDao
+    abstract fun dailyReminderDao(): DailyReminderDao
 
     companion object {
         @Volatile
@@ -143,6 +145,26 @@ abstract class ArushiDatabase : RoomDatabase() {
             }
         }
 
+        val MIGRATION_6_7 = object : Migration(6, 7) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `daily_reminders` (
+                        `id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                        `title` TEXT NOT NULL,
+                        `timeHour` INTEGER NOT NULL,
+                        `timeMinute` INTEGER NOT NULL,
+                        `isCompleted` INTEGER NOT NULL,
+                        `isReminderEnabled` INTEGER NOT NULL,
+                        `repeatDaily` INTEGER NOT NULL,
+                        `category` TEXT NOT NULL,
+                        `createdAtMs` INTEGER NOT NULL
+                    )
+                    """.trimIndent()
+                )
+            }
+        }
+
         fun getInstance(context: Context): ArushiDatabase {
             return INSTANCE ?: synchronized(this) {
                 INSTANCE ?: Room.databaseBuilder(
@@ -150,7 +172,14 @@ abstract class ArushiDatabase : RoomDatabase() {
                     ArushiDatabase::class.java,
                     "arushi_assistant.db",
                 )
-                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6)
+                    .addMigrations(
+                        MIGRATION_1_2,
+                        MIGRATION_2_3,
+                        MIGRATION_3_4,
+                        MIGRATION_4_5,
+                        MIGRATION_5_6,
+                        MIGRATION_6_7,
+                    )
                     .build()
                     .also { INSTANCE = it }
             }
@@ -184,9 +213,11 @@ class ArushiLocalRepository(
     private val memoryNoteDao: MemoryNoteDao,
     private val quickShortcutDao: QuickShortcutDao,
     private val voiceRoutineDao: VoiceRoutineDao? = null,
+    private val dailyReminderDao: DailyReminderDao? = null,
 ) {
     private val shortcutSeedMutex = Mutex()
     private val routineSeedMutex = Mutex()
+    private val reminderSeedMutex = Mutex()
 
     val messages: Flow<List<ChatMessageEntity>> = chatMessageDao.observeMessagesNewestFirst()
     val messageCount: Flow<Int> = chatMessageDao.observeMessageCount()
@@ -194,6 +225,8 @@ class ArushiLocalRepository(
     val shortcuts: Flow<List<QuickShortcutEntity>> = quickShortcutDao.observeShortcuts()
     val routines: Flow<List<VoiceRoutineEntity>> =
         voiceRoutineDao?.observeRoutines() ?: kotlinx.coroutines.flow.flowOf(emptyList())
+    val reminders: Flow<List<DailyReminderEntity>> =
+        dailyReminderDao?.observeReminders() ?: kotlinx.coroutines.flow.flowOf(emptyList())
 
     fun searchMessages(query: String): Flow<List<ChatMessageEntity>> =
         if (query.isBlank()) messages else chatMessageDao.searchMessages(query.trim())
@@ -254,10 +287,123 @@ class ArushiLocalRepository(
 
     suspend fun deleteNote(id: Long) = memoryNoteDao.deleteNoteById(id)
 
+    suspend fun getAllRemindersOnce(): List<DailyReminderEntity> =
+        dailyReminderDao?.getAllOnce().orEmpty()
+
+    suspend fun getReminderById(id: Long): DailyReminderEntity? =
+        dailyReminderDao?.getById(id)
+
+    suspend fun saveReminder(
+        existingId: Long? = null,
+        title: String,
+        timeHour: Int,
+        timeMinute: Int,
+        repeatDaily: Boolean = true,
+        isReminderEnabled: Boolean = true,
+        category: String = "Routine",
+    ): DailyReminderEntity? {
+        val dao = dailyReminderDao ?: return null
+        val cleanTitle = title.trim()
+        if (cleanTitle.isBlank()) return null
+        val h = timeHour.coerceIn(0, 23)
+        val m = timeMinute.coerceIn(0, 59)
+        val cleanCategory = category.trim().ifBlank { "Routine" }
+        return if (existingId != null && existingId > 0L) {
+            val prev = dao.getById(existingId)
+            val updated = (prev ?: DailyReminderEntity(
+                id = existingId,
+                title = cleanTitle,
+                timeHour = h,
+                timeMinute = m,
+            )).copy(
+                title = cleanTitle,
+                timeHour = h,
+                timeMinute = m,
+                repeatDaily = repeatDaily,
+                isReminderEnabled = isReminderEnabled,
+                category = cleanCategory,
+            )
+            dao.update(updated)
+            updated
+        } else {
+            val entity = DailyReminderEntity(
+                title = cleanTitle,
+                timeHour = h,
+                timeMinute = m,
+                isCompleted = false,
+                isReminderEnabled = isReminderEnabled,
+                repeatDaily = repeatDaily,
+                category = cleanCategory,
+            )
+            val id = dao.insert(entity)
+            entity.copy(id = id)
+        }
+    }
+
+    suspend fun setReminderCompleted(id: Long, completed: Boolean) {
+        dailyReminderDao?.setCompleted(id, completed)
+    }
+
+    suspend fun setReminderEnabled(id: Long, enabled: Boolean) {
+        dailyReminderDao?.setReminderEnabled(id, enabled)
+    }
+
+    suspend fun resetDailyPlanCompletion() {
+        dailyReminderDao?.resetAllCompleted()
+    }
+
+    suspend fun deleteReminder(id: Long) {
+        dailyReminderDao?.deleteById(id)
+    }
+
+    suspend fun ensureDefaultRemindersSeeded(language: AppLanguage = AppLanguage.ENGLISH) {
+        val dao = dailyReminderDao ?: return
+        reminderSeedMutex.withLock {
+            if (dao.getCount() == 0) {
+                dao.insertAll(defaultDailyReminders(language))
+            }
+        }
+    }
+
+    private fun defaultDailyReminders(language: AppLanguage): List<DailyReminderEntity> =
+        if (language == AppLanguage.HINDI) {
+            listOf(
+                DailyReminderEntity(title = "सुबह पानी और स्ट्रेचिंग", timeHour = 7, timeMinute = 0, category = "Health"),
+                DailyReminderEntity(title = "आज के 3 मुख्य लक्ष्य तय करें", timeHour = 9, timeMinute = 0, category = "Focus"),
+                DailyReminderEntity(title = "लंच ब्रेक और टहलना", timeHour = 13, timeMinute = 30, category = "Health"),
+                DailyReminderEntity(title = "शाम की समीक्षा और रिमाइंडर", timeHour = 19, timeMinute = 30, category = "Routine"),
+            )
+        } else {
+            listOf(
+                DailyReminderEntity(title = "Morning hydration & stretch", timeHour = 7, timeMinute = 0, category = "Health"),
+                DailyReminderEntity(title = "Review top 3 priorities", timeHour = 9, timeMinute = 0, category = "Focus"),
+                DailyReminderEntity(title = "Lunch break & short walk", timeHour = 13, timeMinute = 30, category = "Health"),
+                DailyReminderEntity(title = "Evening wrap-up & tomorrow plan", timeHour = 19, timeMinute = 30, category = "Routine"),
+            )
+        }
+
     suspend fun ensureDefaultShortcutsSeeded(language: AppLanguage = AppLanguage.ENGLISH) {
         shortcutSeedMutex.withLock {
             if (quickShortcutDao.getShortcutCount() == 0) {
                 quickShortcutDao.insertShortcuts(defaultShortcuts(language))
+            }
+        }
+    }
+
+    suspend fun ensureAiAppShortcutsSeeded() {
+        shortcutSeedMutex.withLock {
+            val existing = quickShortcutDao.getAllShortcutsOnce()
+            val existingCommands = existing.map { it.command.trim().lowercase() }.toSet()
+            val existingLabels = existing.map { it.label.trim().lowercase() }.toSet()
+            var nextOrder = (existing.maxOfOrNull { it.sortOrder } ?: -1) + 1
+            val toInsert = aiAppShortcuts(startOrder = nextOrder).filter { candidate ->
+                candidate.command.trim().lowercase() !in existingCommands &&
+                    candidate.label.trim().lowercase() !in existingLabels
+            }.mapIndexed { idx, entity ->
+                entity.copy(sortOrder = nextOrder + idx)
+            }
+            if (toInsert.isNotEmpty()) {
+                quickShortcutDao.insertShortcuts(toInsert)
             }
         }
     }
@@ -450,7 +596,7 @@ class ArushiLocalRepository(
                     iconKey = "timer",
                     sortOrder = 5,
                 ),
-            )
+            ) + aiAppShortcuts(startOrder = 6)
         } else {
             listOf(
                 QuickShortcutEntity(
@@ -490,8 +636,35 @@ class ArushiLocalRepository(
                     iconKey = "timer",
                     sortOrder = 5,
                 ),
-            )
+            ) + aiAppShortcuts(startOrder = 6)
         }
+
+    private fun aiAppShortcuts(startOrder: Int): List<QuickShortcutEntity> = listOf(
+        QuickShortcutEntity(
+            label = "ChatGPT",
+            command = "Open ChatGPT",
+            iconKey = "spark",
+            sortOrder = startOrder,
+        ),
+        QuickShortcutEntity(
+            label = "Groq",
+            command = "Open Groq",
+            iconKey = "briefing",
+            sortOrder = startOrder + 1,
+        ),
+        QuickShortcutEntity(
+            label = "ElevenLabs",
+            command = "Open ElevenLabs",
+            iconKey = "spark",
+            sortOrder = startOrder + 2,
+        ),
+        QuickShortcutEntity(
+            label = "Manus AI",
+            command = "Open Manus AI",
+            iconKey = "spark",
+            sortOrder = startOrder + 3,
+        ),
+    )
 
     companion object {
         const val FLASHLIGHT_ACTION_COMMAND = "__FLASHLIGHT__"

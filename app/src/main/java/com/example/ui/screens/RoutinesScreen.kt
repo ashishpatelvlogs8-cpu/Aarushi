@@ -29,10 +29,17 @@ import androidx.compose.material.icons.outlined.RestartAlt
 import androidx.compose.material.icons.outlined.Security
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.AutoAwesome
+import android.Manifest
+import android.content.pm.PackageManager
+import android.os.Build
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.material.icons.rounded.EventNote
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.PlaylistPlay
 import androidx.compose.material.icons.rounded.SettingsRemote
 import androidx.compose.material3.Button
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -43,6 +50,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -50,6 +58,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
@@ -58,12 +67,16 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.core.content.ContextCompat
 import com.example.R
+import com.example.data.local.DailyReminderEntity
 import com.example.data.local.VoiceRoutineEntity
 import com.example.device.RoutineEngineLogic
 import com.example.device.RoutineStep
 import com.example.device.RoutineStepType
 import com.example.ui.ArushiHudUiState
+import com.example.ui.components.DailyPlanPanel
+import com.example.ui.components.DailyReminderEditorSheet
 import com.example.ui.components.RoutineEditorBottomSheet
 import com.example.ui.components.RoutineExecutionBanner
 import com.example.ui.components.shortcutIconForKey
@@ -85,13 +98,52 @@ fun RoutinesScreen(
     ) -> Unit,
     onDeleteRoutine: (Long) -> Unit,
     onResetDefaultRoutines: () -> Unit,
+    onSaveReminder: (
+        existingId: Long?,
+        title: String,
+        timeHour: Int,
+        timeMinute: Int,
+        repeatDaily: Boolean,
+        isReminderEnabled: Boolean,
+        category: String,
+    ) -> Unit = { _, _, _, _, _, _, _ -> },
+    onToggleReminderCompleted: (Long, Boolean) -> Unit = { _, _ -> },
+    onToggleReminderEnabled: (Long, Boolean) -> Unit = { _, _ -> },
+    onDeleteReminder: (Long) -> Unit = {},
+    onResetDailyPlanDay: () -> Unit = {},
+    onAskAiPlanDay: (String) -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
+    val context = LocalContext.current
+    var selectedTab by rememberSaveable { mutableIntStateOf(0) }
     var showEditorSheet by rememberSaveable { mutableStateOf(false) }
     var editingRoutineId by rememberSaveable { mutableStateOf<Long?>(null) }
+    var showReminderSheet by rememberSaveable { mutableStateOf(false) }
+    var editingReminderId by rememberSaveable { mutableStateOf<Long?>(null) }
+
+    val notificationPermLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission(),
+    ) { /* Receiver checks permission before posting */ }
+
+    val requestNotificationPermIfNeeded = remember(context, notificationPermLauncher) {
+        {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                val granted = ContextCompat.checkSelfPermission(
+                    context,
+                    Manifest.permission.POST_NOTIFICATIONS,
+                ) == PackageManager.PERMISSION_GRANTED
+                if (!granted) {
+                    notificationPermLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                }
+            }
+        }
+    }
 
     val routineBeingEdited = remember(state.routines, editingRoutineId) {
         editingRoutineId?.let { targetId -> state.routines.firstOrNull { it.id == targetId } }
+    }
+    val reminderBeingEdited: DailyReminderEntity? = remember(state.reminders, editingReminderId) {
+        editingReminderId?.let { targetId -> state.reminders.firstOrNull { it.id == targetId } }
     }
 
     val decodedByRoutineId = remember(state.routines) {
@@ -139,13 +191,15 @@ fun RoutinesScreen(
                     modifier = Modifier.weight(1f),
                 ) {
                     Icon(
-                        imageVector = Icons.Rounded.PlaylistPlay,
+                        imageVector = if (selectedTab == 0) Icons.Rounded.PlaylistPlay else Icons.Rounded.EventNote,
                         contentDescription = null,
                         tint = MaterialTheme.colorScheme.primary,
                         modifier = Modifier.size(28.dp),
                     )
                     Text(
-                        text = stringResource(R.string.routines_screen_title),
+                        text = stringResource(
+                            if (selectedTab == 0) R.string.routines_screen_title else R.string.routines_tab_daily_plan,
+                        ),
                         style = MaterialTheme.typography.headlineMedium,
                         color = MaterialTheme.colorScheme.onBackground,
                         maxLines = 1,
@@ -157,40 +211,151 @@ fun RoutinesScreen(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    OutlinedButton(
-                        onClick = onResetDefaultRoutines,
-                        modifier = Modifier
-                            .minimumInteractiveComponentSize()
-                            .testTag("reset_default_routines_button"),
-                    ) {
-                        Icon(
-                            imageVector = Icons.Outlined.RestartAlt,
-                            contentDescription = stringResource(R.string.routines_reset_desc),
-                            modifier = Modifier.size(18.dp),
-                        )
-                        Spacer(modifier = Modifier.size(4.dp))
-                        Text(stringResource(R.string.routines_reset_btn))
-                    }
-                    Button(
-                        onClick = {
-                            editingRoutineId = null
-                            showEditorSheet = true
-                        },
-                        modifier = Modifier
-                            .minimumInteractiveComponentSize()
-                            .testTag("create_routine_button"),
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.Add,
-                            contentDescription = null,
-                            modifier = Modifier.size(18.dp),
-                        )
-                        Spacer(modifier = Modifier.size(4.dp))
-                        Text(stringResource(R.string.routines_new_btn))
+                    if (selectedTab == 0) {
+                        OutlinedButton(
+                            onClick = onResetDefaultRoutines,
+                            modifier = Modifier
+                                .minimumInteractiveComponentSize()
+                                .testTag("reset_default_routines_button"),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Outlined.RestartAlt,
+                                contentDescription = stringResource(R.string.routines_reset_desc),
+                                modifier = Modifier.size(18.dp),
+                            )
+                            Spacer(modifier = Modifier.size(4.dp))
+                            Text(stringResource(R.string.routines_reset_btn))
+                        }
+                        Button(
+                            onClick = {
+                                editingRoutineId = null
+                                showEditorSheet = true
+                            },
+                            modifier = Modifier
+                                .minimumInteractiveComponentSize()
+                                .testTag("create_routine_button"),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Add,
+                                contentDescription = null,
+                                modifier = Modifier.size(18.dp),
+                            )
+                            Spacer(modifier = Modifier.size(4.dp))
+                            Text(stringResource(R.string.routines_new_btn))
+                        }
+                    } else {
+                        OutlinedButton(
+                            onClick = onResetDailyPlanDay,
+                            enabled = state.reminders.any { it.isCompleted },
+                            modifier = Modifier
+                                .minimumInteractiveComponentSize()
+                                .testTag("daily_plan_reset_day_button"),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Outlined.RestartAlt,
+                                contentDescription = stringResource(R.string.daily_plan_reset_day_desc),
+                                modifier = Modifier.size(18.dp),
+                            )
+                            Spacer(modifier = Modifier.size(4.dp))
+                            Text(stringResource(R.string.daily_plan_reset_day_btn))
+                        }
+                        Button(
+                            onClick = {
+                                editingReminderId = null
+                                showReminderSheet = true
+                            },
+                            modifier = Modifier
+                                .minimumInteractiveComponentSize()
+                                .testTag("daily_plan_add_button"),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Add,
+                                contentDescription = null,
+                                modifier = Modifier.size(18.dp),
+                            )
+                            Spacer(modifier = Modifier.size(4.dp))
+                            Text(stringResource(R.string.daily_plan_add_btn))
+                        }
                     }
                 }
             }
 
+            // Segmented tab selector: Voice Routines | Daily Plan
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                FilterChip(
+                    selected = selectedTab == 0,
+                    onClick = { selectedTab = 0 },
+                    label = {
+                        Text(
+                            text = stringResource(R.string.routines_tab_routines),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    },
+                    leadingIcon = {
+                        Icon(
+                            imageVector = Icons.Rounded.PlaylistPlay,
+                            contentDescription = null,
+                            modifier = Modifier.size(18.dp),
+                        )
+                    },
+                    modifier = Modifier
+                        .weight(1f)
+                        .minimumInteractiveComponentSize()
+                        .testTag("routines_tab_routines"),
+                )
+                FilterChip(
+                    selected = selectedTab == 1,
+                    onClick = { selectedTab = 1 },
+                    label = {
+                        val badgeSuffix = if (state.reminders.isNotEmpty()) " (${state.reminders.size})" else ""
+                        Text(
+                            text = stringResource(R.string.routines_tab_daily_plan) + badgeSuffix,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    },
+                    leadingIcon = {
+                        Icon(
+                            imageVector = Icons.Rounded.EventNote,
+                            contentDescription = null,
+                            modifier = Modifier.size(18.dp),
+                        )
+                    },
+                    modifier = Modifier
+                        .weight(1f)
+                        .minimumInteractiveComponentSize()
+                        .testTag("routines_tab_daily_plan"),
+                )
+            }
+
+            if (selectedTab == 1) {
+                DailyPlanPanel(
+                    reminders = state.reminders,
+                    onToggleCompleted = onToggleReminderCompleted,
+                    onToggleReminderEnabled = { id, enabled ->
+                        if (enabled) requestNotificationPermIfNeeded()
+                        onToggleReminderEnabled(id, enabled)
+                    },
+                    onEditReminder = { reminder ->
+                        editingReminderId = reminder.id
+                        showReminderSheet = true
+                    },
+                    onDeleteReminder = onDeleteReminder,
+                    onQuickAddPreset = { title, hour, minute, category ->
+                        requestNotificationPermIfNeeded()
+                        onSaveReminder(null, title, hour, minute, true, true, category)
+                    },
+                    onAskAiPlanDay = onAskAiPlanDay,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .weight(1f),
+                )
+            } else {
             // Summary telemetry & voice trigger tip
             Surface(
                 shape = RoundedCornerShape(16.dp),
@@ -300,6 +465,7 @@ fun RoutinesScreen(
                     }
                 }
             }
+            }
         }
     }
 
@@ -316,6 +482,22 @@ fun RoutinesScreen(
                 onSaveRoutine(existingId, name, triggerPhrase, iconKey, steps)
                 showEditorSheet = false
                 editingRoutineId = null
+            },
+        )
+    }
+
+    if (showReminderSheet) {
+        DailyReminderEditorSheet(
+            existing = reminderBeingEdited,
+            onDismiss = {
+                showReminderSheet = false
+                editingReminderId = null
+            },
+            onSave = { existingId, title, hour, minute, repeatDaily, notifyEnabled, category ->
+                if (notifyEnabled) requestNotificationPermIfNeeded()
+                onSaveReminder(existingId, title, hour, minute, repeatDaily, notifyEnabled, category)
+                showReminderSheet = false
+                editingReminderId = null
             },
         )
     }

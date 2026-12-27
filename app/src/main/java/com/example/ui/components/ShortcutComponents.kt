@@ -120,6 +120,10 @@ private fun suggestedShortcutPresets(language: AppLanguage): List<ShortcutPreset
             ShortcutPresetTemplate("नोट्स पढ़ें", "मेरे नोट्स पढ़ो", "notes"),
             ShortcutPresetTemplate("सुबह 7 अलार्म", "सुबह 7 बजे का अलार्म सेट करो", "alarm"),
             ShortcutPresetTemplate("फोकस टिप", "आज के लिए एक 60-सेकंड उत्पादकता सुझाव दो", "spark"),
+            ShortcutPresetTemplate("ChatGPT", "Open ChatGPT", "spark"),
+            ShortcutPresetTemplate("Groq", "Open Groq", "briefing"),
+            ShortcutPresetTemplate("ElevenLabs", "Open ElevenLabs", "spark"),
+            ShortcutPresetTemplate("Manus AI", "Open Manus AI", "spark"),
         )
     } else {
         listOf(
@@ -128,6 +132,10 @@ private fun suggestedShortcutPresets(language: AppLanguage): List<ShortcutPreset
             ShortcutPresetTemplate("Read Notes", "Read my notes", "notes"),
             ShortcutPresetTemplate("7 AM Alarm", "Set an alarm for 7:00 AM", "alarm"),
             ShortcutPresetTemplate("Focus Tip", "Give me one 60-second productivity tip", "spark"),
+            ShortcutPresetTemplate("ChatGPT", "Open ChatGPT", "spark"),
+            ShortcutPresetTemplate("Groq", "Open Groq", "briefing"),
+            ShortcutPresetTemplate("ElevenLabs", "Open ElevenLabs", "spark"),
+            ShortcutPresetTemplate("Manus AI", "Open Manus AI", "spark"),
         )
     }
 

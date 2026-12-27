@@ -61,6 +61,9 @@
         <package android:name="com.ubercab" />
         <package android:name="com.olacabs.customer" />
         <package android:name="com.google.android.apps.nbu.files" />
+        <package android:name="com.openai.chatgpt" />
+        <package android:name="io.elevenlabs.coreapp" />
+        <package android:name="tech.butterfly.app" />
         <intent>
             <action android:name="android.speech.RecognitionService" />
         </intent>
@@ -258,6 +261,10 @@
                 <action android:name="com.example.update.ACTION_SNOOZE_UPDATE" />
             </intent-filter>
         </receiver>
+
+        <receiver
+            android:name=".device.DailyReminderReceiver"
+            android:exported="false" />
 
         <provider
             android:name="androidx.core.content.FileProvider"
