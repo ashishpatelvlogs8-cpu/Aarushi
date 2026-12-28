@@ -25,7 +25,6 @@
 }
 
 -keepattributes *Annotation*,Signature,InnerClasses,EnclosingMethod
--keep class com.example.update.UpdateReleaseItem { *; }
 -keep class com.example.data.local.** { *; }
 -dontwarn com.google.errorprone.annotations.**
 -dontwarn javax.annotation.**

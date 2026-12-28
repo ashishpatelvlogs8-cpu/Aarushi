@@ -30,22 +30,6 @@ class ArushiTypeConverters {
     @TypeConverter
     fun toResponseSource(value: String): ResponseSource =
         runCatching { ResponseSource.valueOf(value) }.getOrDefault(ResponseSource.SYSTEM_NOTICE)
-
-    @TypeConverter
-    fun fromUpdateNotificationType(type: com.example.update.UpdateNotificationType): String = type.name
-
-    @TypeConverter
-    fun toUpdateNotificationType(value: String): com.example.update.UpdateNotificationType =
-        runCatching { com.example.update.UpdateNotificationType.valueOf(value) }
-            .getOrDefault(com.example.update.UpdateNotificationType.APP_UPDATE)
-
-    @TypeConverter
-    fun fromUpdateSource(source: com.example.update.UpdateSource): String = source.name
-
-    @TypeConverter
-    fun toUpdateSource(value: String): com.example.update.UpdateSource =
-        runCatching { com.example.update.UpdateSource.valueOf(value) }
-            .getOrDefault(com.example.update.UpdateSource.LOCAL_ADMIN)
 }
 
 @Database(
@@ -54,10 +38,9 @@ class ArushiTypeConverters {
         MemoryNoteEntity::class,
         QuickShortcutEntity::class,
         VoiceRoutineEntity::class,
-        UpdateAnnouncementEntity::class,
         DailyReminderEntity::class,
     ],
-    version = 7,
+    version = 8,
     exportSchema = false,
 )
 @TypeConverters(ArushiTypeConverters::class)
@@ -66,7 +49,6 @@ abstract class ArushiDatabase : RoomDatabase() {
     abstract fun memoryNoteDao(): MemoryNoteDao
     abstract fun quickShortcutDao(): QuickShortcutDao
     abstract fun voiceRoutineDao(): VoiceRoutineDao
-    abstract fun updateAnnouncementDao(): UpdateAnnouncementDao
     abstract fun dailyReminderDao(): DailyReminderDao
 
     companion object {
@@ -165,6 +147,12 @@ abstract class ArushiDatabase : RoomDatabase() {
             }
         }
 
+        val MIGRATION_7_8 = object : Migration(7, 8) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("DROP TABLE IF EXISTS `update_announcements`")
+            }
+        }
+
         fun getInstance(context: Context): ArushiDatabase {
             return INSTANCE ?: synchronized(this) {
                 INSTANCE ?: Room.databaseBuilder(
@@ -179,6 +167,7 @@ abstract class ArushiDatabase : RoomDatabase() {
                         MIGRATION_4_5,
                         MIGRATION_5_6,
                         MIGRATION_6_7,
+                        MIGRATION_7_8,
                     )
                     .build()
                     .also { INSTANCE = it }

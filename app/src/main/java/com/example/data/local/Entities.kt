@@ -59,23 +59,6 @@ data class VoiceRoutineEntity(
     val createdAtMs: Long = System.currentTimeMillis(),
 )
 
-@Entity(tableName = "update_announcements")
-data class UpdateAnnouncementEntity(
-    @PrimaryKey(autoGenerate = true) val id: Long = 0,
-    val releaseId: String,
-    val type: com.example.update.UpdateNotificationType,
-    val title: String,
-    val description: String,
-    val versionCode: Int = 0,
-    val versionName: String = "",
-    val downloadUrl: String = "",
-    val isImportantSecurity: Boolean = false,
-    val publishedBy: String = "Ashish Patel",
-    val publishedAtMs: Long = System.currentTimeMillis(),
-    val source: com.example.update.UpdateSource = com.example.update.UpdateSource.LOCAL_ADMIN,
-    val sha256: String = "",
-)
-
 @Entity(tableName = "daily_reminders")
 data class DailyReminderEntity(
     @PrimaryKey(autoGenerate = true) val id: Long = 0,

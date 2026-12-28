@@ -965,6 +965,11 @@
     <string name="voice_rooms_start_btn">Start Room</string>
     <string name="voice_rooms_host_badge">HOST</string>
     <string name="voice_rooms_you_badge">YOU</string>
+    <string name="auth_security_note">Secure Google Sign-In · Password is never stored. Uses only basic name, email, and profile photo.</string>
+    <string name="auth_verified_badge">Google Account Verified</string>
+    <string name="auth_signing_in">Signing in…</string>
+    <string name="auth_signing_out">Signing out…</string>
+    <string name="auth_login_success_fmt">Signed in as %1$s</string>
 </resources>
 
 

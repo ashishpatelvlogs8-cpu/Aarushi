@@ -1,5 +1,6 @@
 package com.example.ui.screens
 
+import android.app.Activity
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
@@ -21,6 +22,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Description
+import androidx.compose.material.icons.outlined.ErrorOutline
 import androidx.compose.material.icons.outlined.Groups
 import androidx.compose.material.icons.outlined.Lock
 import androidx.compose.material.icons.outlined.PhoneAndroid
@@ -54,30 +56,40 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.credentials.CredentialManager
 import com.example.R
+import com.example.auth.AuthFailure
 import com.example.auth.attemptAutoSignIn
 import com.example.auth.onGoogleSignInClicked
+import com.example.data.preferences.AppLanguage
 import com.example.ui.theme.LocalHudAccents
+import com.google.firebase.auth.FirebaseUser
 
 @Composable
 fun AuthScreen(
-    onAuthSuccess: () -> Unit,
+    hostActivity: Activity?,
+    appLanguage: AppLanguage,
+    onAuthSuccess: (FirebaseUser) -> Unit,
     onOpenPrivacyPolicy: () -> Unit,
+    initialNotice: String? = null,
     modifier: Modifier = Modifier,
 ) {
     val context = LocalContext.current
+    val activityContext = hostActivity ?: context
     val scope = rememberCoroutineScope()
-    val credentialManager = remember(context) { CredentialManager.create(context) }
+    val credentialManager = remember(activityContext) { CredentialManager.create(activityContext) }
     val hudAccents = LocalHudAccents.current
+    val isHindi = appLanguage == AppLanguage.HINDI
 
     var isLoading by remember { mutableStateOf(false) }
-    var errorMessage by remember { mutableStateOf<String?>(null) }
+    var activeFailure by remember { mutableStateOf<AuthFailure?>(null) }
+    var infoMessage by remember(initialNotice) { mutableStateOf(initialNotice) }
 
-    LaunchedEffect(Unit) {
+    LaunchedEffect(hostActivity) {
         attemptAutoSignIn(
-            context = context,
+            activity = hostActivity,
+            context = activityContext,
             credentialManager = credentialManager,
             onAuthSuccess = onAuthSuccess,
-            onUnauthenticated = { /* Stay on interactive sign-in screen */ },
+            onUnauthenticated = { /* Stay on interactive Google Sign-In screen */ },
             scope = scope,
         )
     }
@@ -165,17 +177,58 @@ fun AuthScreen(
                 }
             }
 
-            if (errorMessage != null) {
+            if (activeFailure != null) {
+                val failure = activeFailure!!
                 Surface(
                     shape = RoundedCornerShape(12.dp),
                     color = MaterialTheme.colorScheme.errorContainer,
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.5f)),
-                    modifier = Modifier.fillMaxWidth(),
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.55f)),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("auth_error_banner"),
+                ) {
+                    Row(
+                        modifier = Modifier.padding(12.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.Top,
+                    ) {
+                        Icon(
+                            imageVector = Icons.Outlined.ErrorOutline,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.onErrorContainer,
+                            modifier = Modifier
+                                .padding(top = 1.dp)
+                                .size(18.dp),
+                        )
+                        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            Text(
+                                text = failure.message,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onErrorContainer,
+                            )
+                            if (!failure.technicalDetail.isNullOrBlank()) {
+                                Text(
+                                    text = "${failure.kind.name}: ${failure.technicalDetail.take(140)}",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onErrorContainer.copy(alpha = 0.8f),
+                                )
+                            }
+                        }
+                    }
+                }
+            } else if (!infoMessage.isNullOrBlank()) {
+                Surface(
+                    shape = RoundedCornerShape(12.dp),
+                    color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.7f),
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.4f)),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("auth_info_banner"),
                 ) {
                     Text(
-                        text = errorMessage.orEmpty(),
+                        text = infoMessage.orEmpty(),
                         style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onErrorContainer,
+                        color = MaterialTheme.colorScheme.onPrimaryContainer,
                         modifier = Modifier.padding(12.dp),
                     )
                 }
@@ -184,21 +237,27 @@ fun AuthScreen(
             Button(
                 onClick = {
                     isLoading = true
-                    errorMessage = null
+                    activeFailure = null
+                    infoMessage = null
                     onGoogleSignInClicked(
-                        context = context,
+                        activity = hostActivity,
+                        context = activityContext,
                         credentialManager = credentialManager,
-                        onAuthSuccess = {
+                        isHindi = isHindi,
+                        onAuthSuccess = { user ->
                             isLoading = false
-                            onAuthSuccess()
+                            activeFailure = null
+                            infoMessage = null
+                            onAuthSuccess(user)
                         },
-                        onAuthError = { msg ->
+                        onAuthError = { failure ->
                             isLoading = false
-                            errorMessage = msg
+                            activeFailure = failure
                         },
                         scope = scope,
-                        onAuthCancelled = {
+                        onAuthCancelled = { cancelled ->
                             isLoading = false
+                            infoMessage = cancelled.message
                         },
                     )
                 },
@@ -211,10 +270,12 @@ fun AuthScreen(
             ) {
                 if (isLoading) {
                     CircularProgressIndicator(
-                        modifier = Modifier.size(22.dp),
+                        modifier = Modifier.size(20.dp),
                         color = MaterialTheme.colorScheme.onPrimary,
                         strokeWidth = 2.dp,
                     )
+                    Spacer(modifier = Modifier.width(10.dp))
+                    Text(stringResource(R.string.auth_signing_in))
                 } else {
                     Icon(
                         imageVector = Icons.Rounded.AccountCircle,
@@ -238,7 +299,7 @@ fun AuthScreen(
                     modifier = Modifier.size(16.dp),
                 )
                 Text(
-                    text = stringResource(R.string.auth_email_console_note),
+                    text = stringResource(R.string.auth_security_note),
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )

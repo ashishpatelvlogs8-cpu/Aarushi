@@ -102,6 +102,21 @@ class CloudAccountRepository(private val db: FirebaseFirestore) {
                 batch.set(privateRef, privatePayload)
                 batch.set(publicRef, publicPayload)
                 batch.commit().await()
+            } else {
+                val updates = mutableMapOf<String, Any>()
+                val existingName = existingSnap.getString("displayName").orEmpty()
+                val existingPhoto = existingSnap.getString("photoUrl").orEmpty()
+                val googleName = user.displayName?.trim()?.take(80)?.takeIf { it.isNotBlank() }
+                val googlePhoto = user.photoUrl?.toString()?.take(512)?.takeIf { it.isNotBlank() }
+
+                if (existingName.isBlank() && googleName != null) updates["displayName"] = googleName
+                if (existingPhoto.isBlank() && googlePhoto != null) updates["photoUrl"] = googlePhoto
+
+                if (updates.isNotEmpty()) {
+                    updates["updatedAt"] = FieldValue.serverTimestamp()
+                    privateRef.update(updates).await()
+                    runCatching { publicRef.update(updates).await() }
+                }
             }
             Result.success(Unit)
         } catch (e: CancellationException) {

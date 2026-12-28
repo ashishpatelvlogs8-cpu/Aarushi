@@ -274,19 +274,6 @@
             </intent-filter>
         </receiver>
 
-        <service
-            android:name=".update.UpdateCheckJobService"
-            android:exported="false"
-            android:permission="android.permission.BIND_JOB_SERVICE" />
-
-        <receiver
-            android:name=".update.UpdateActionReceiver"
-            android:exported="false">
-            <intent-filter>
-                <action android:name="com.example.update.ACTION_SNOOZE_UPDATE" />
-            </intent-filter>
-        </receiver>
-
         <receiver
             android:name=".device.DailyReminderReceiver"
             android:exported="false" />

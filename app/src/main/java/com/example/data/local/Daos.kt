@@ -138,27 +138,6 @@ interface VoiceRoutineDao {
 }
 
 @Dao
-interface UpdateAnnouncementDao {
-    @Query("SELECT * FROM update_announcements ORDER BY publishedAtMs DESC, id DESC")
-    fun observeAll(): Flow<List<UpdateAnnouncementEntity>>
-
-    @Query("SELECT * FROM update_announcements ORDER BY publishedAtMs DESC, id DESC")
-    suspend fun getAllOnce(): List<UpdateAnnouncementEntity>
-
-    @Query("SELECT * FROM update_announcements WHERE releaseId = :releaseId LIMIT 1")
-    suspend fun getByReleaseId(releaseId: String): UpdateAnnouncementEntity?
-
-    @Insert(onConflict = OnConflictStrategy.REPLACE)
-    suspend fun insert(item: UpdateAnnouncementEntity): Long
-
-    @Insert(onConflict = OnConflictStrategy.REPLACE)
-    suspend fun insertAll(items: List<UpdateAnnouncementEntity>)
-
-    @Query("DELETE FROM update_announcements WHERE id = :id")
-    suspend fun deleteById(id: Long)
-}
-
-@Dao
 interface DailyReminderDao {
     @Query("SELECT * FROM daily_reminders ORDER BY isCompleted ASC, timeHour ASC, timeMinute ASC, id ASC")
     fun observeReminders(): Flow<List<DailyReminderEntity>>

@@ -965,6 +965,11 @@
     <string name="voice_rooms_start_btn">रूम शुरू करें</string>
     <string name="voice_rooms_host_badge">होस्ट</string>
     <string name="voice_rooms_you_badge">आप</string>
+    <string name="auth_security_note">सुरक्षित Google साइन-इन · पासवर्ड कभी स्टोर नहीं होता। केवल नाम, ईमेल और प्रोफ़ाइल फोटो का उपयोग होता है।</string>
+    <string name="auth_verified_badge">Google अकाउंट सत्यापित</string>
+    <string name="auth_signing_in">साइन इन हो रहा है…</string>
+    <string name="auth_signing_out">साइन आउट हो रहा है…</string>
+    <string name="auth_login_success_fmt">%1$s के रूप में लॉगिन सफल</string>
 </resources>
 
 

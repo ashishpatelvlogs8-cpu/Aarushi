@@ -11,6 +11,7 @@ import android.content.res.Configuration
 import android.net.Uri
 import android.os.Build
 import android.provider.Settings
+import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -20,17 +21,17 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.PlaylistPlay
+import androidx.compose.material.icons.automirrored.outlined.PlaylistPlay
 import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.BarChart
 import androidx.compose.material.icons.filled.GraphicEq
 import androidx.compose.material.icons.filled.History
-import androidx.compose.material.icons.filled.PlaylistPlay
 import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material.icons.outlined.AutoAwesome
 import androidx.compose.material.icons.outlined.BarChart
 import androidx.compose.material.icons.outlined.GraphicEq
 import androidx.compose.material.icons.outlined.History
-import androidx.compose.material.icons.outlined.PlaylistPlay
 import androidx.compose.material.icons.outlined.Tune
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -77,14 +78,15 @@ import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import com.example.R
 import com.example.WidgetLaunchRequest
+import com.example.auth.SessionVerificationResult
+import com.example.auth.findActivity
+import com.example.auth.verifyPersistedSession
+import com.example.data.preferences.AppLanguage
 import com.example.ui.components.OwnerLockdownOverlay
 import com.example.ui.components.PinSetupBottomSheet
-import com.example.ui.components.PlayUpdateReadyBanner
-import com.example.ui.components.UpdateAvailableDialog
 import com.example.ui.components.VoiceBiometricEnrollSheet
 import com.example.ui.components.VoiceBiometricVerifySheet
 import com.example.ui.screens.AccountProfileScreen
-import com.example.ui.screens.AdminUpdateScreen
 import com.example.ui.screens.AnalyticsScreen
 import com.example.ui.screens.AssistantSettingsScreen
 import com.example.ui.screens.AuthScreen
@@ -95,23 +97,11 @@ import com.example.ui.screens.LogsScreen
 import com.example.ui.screens.PrivacyPolicyScreen
 import com.example.ui.screens.RoutinesScreen
 import com.example.ui.screens.SecuritySettingsScreen
-import com.example.BuildConfig
 import com.example.ui.screens.SystemsScreen
 import com.example.ui.screens.VoiceRoomsScreen
 import com.example.ui.theme.ArushiTheme
 import com.example.ui.theme.LocalHudAccents
-import com.example.ui.components.VerifiedUpdateChooserDialog
-import com.example.update.PlayInAppUpdateChecker
-import com.example.update.UpdateEvaluationPolicy
-import com.example.update.UpdateNotificationManager
-import com.example.update.UpdateNotificationType
-import com.example.update.UpdateReleaseItem
-import com.example.update.UpdateSource
 import com.example.widget.WidgetIntentContract
-import com.google.android.play.core.appupdate.AppUpdateManagerFactory
-import com.google.android.play.core.install.InstallStateUpdatedListener
-import com.google.android.play.core.install.model.AppUpdateType
-import com.google.android.play.core.install.model.InstallStatus
 
 const val ROUTE_HUD = "hud"
 const val ROUTE_CREATIVE = "creative"
@@ -122,7 +112,6 @@ const val ROUTE_SYSTEMS = "systems"
 const val ROUTE_SECURITY = "security"
 const val ROUTE_PRIVACY = "privacy"
 const val ROUTE_HELP = "help"
-const val ROUTE_ADMIN_UPDATES = "admin_updates"
 const val ROUTE_ASSISTANT_SETTINGS = "assistant_settings"
 const val ROUTE_ACCOUNT = "account"
 const val ROUTE_VOICE_ROOMS = "voice_rooms"
@@ -153,8 +142,8 @@ private val ArushiNavTabs = listOf(
     NavTab(
         route = ROUTE_ROUTINES,
         labelRes = R.string.nav_routines,
-        selectedIcon = Icons.Filled.PlaylistPlay,
-        unselectedIcon = Icons.Outlined.PlaylistPlay,
+        selectedIcon = Icons.AutoMirrored.Filled.PlaylistPlay,
+        unselectedIcon = Icons.AutoMirrored.Outlined.PlaylistPlay,
         testTag = "nav_tab_routines",
     ),
     NavTab(
@@ -221,47 +210,7 @@ fun ArushiApp(
     var hasCallScreeningRole by remember {
         mutableStateOf(hasCallScreeningRoleHeld(context))
     }
-    var hasNotificationPermission by remember {
-        mutableStateOf(UpdateNotificationManager.hasNotificationPermission(context))
-    }
     var micPermissionDeniedOnce by remember { mutableStateOf(false) }
-    var pendingVerifiedUpdateItem by remember { mutableStateOf<UpdateReleaseItem?>(null) }
-
-    val appUpdateManager = remember(context) {
-        AppUpdateManagerFactory.create(context.applicationContext)
-    }
-
-    val playUpdateLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.StartIntentSenderForResult(),
-    ) {
-        viewModel.refreshPlayUpdateState()
-    }
-
-    DisposableEffect(appUpdateManager) {
-        val listener = InstallStateUpdatedListener { installState ->
-            if (installState.installStatus() == InstallStatus.DOWNLOADED) {
-                viewModel.refreshPlayUpdateState()
-            }
-        }
-        runCatching { appUpdateManager.registerListener(listener) }
-        onDispose {
-            runCatching { appUpdateManager.unregisterListener(listener) }
-        }
-    }
-
-    LaunchedEffect(uiState.updateSnapshot.playInProgressInfo) {
-        val inProgress = uiState.updateSnapshot.playInProgressInfo ?: return@LaunchedEffect
-        PlayInAppUpdateChecker.launchUpdateFlow(
-            manager = appUpdateManager,
-            info = inProgress,
-            launcher = playUpdateLauncher,
-            preferredType = AppUpdateType.IMMEDIATE,
-        )
-    }
-
-    val triggerUpdateNow: (UpdateReleaseItem) -> Unit = { release ->
-        pendingVerifiedUpdateItem = release
-    }
 
     LaunchedEffect(hasMicPermission) {
         val isResumed = lifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)
@@ -286,10 +235,8 @@ fun ArushiApp(
                         Manifest.permission.READ_PHONE_STATE,
                     ) == PackageManager.PERMISSION_GRANTED
                     hasCallScreeningRole = hasCallScreeningRoleHeld(context)
-                    hasNotificationPermission = UpdateNotificationManager.hasNotificationPermission(context)
                     if (granted) micPermissionDeniedOnce = false
                     viewModel.updateVoiceEnvironment(inForeground = true, hasMicPermission = granted)
-                    viewModel.checkForUpdatesIfStale()
                 }
 
                 Lifecycle.Event.ON_PAUSE -> {
@@ -302,18 +249,6 @@ fun ArushiApp(
         lifecycleOwner.lifecycle.addObserver(observer)
         onDispose {
             lifecycleOwner.lifecycle.removeObserver(observer)
-        }
-    }
-
-    val notificationPermissionLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.RequestPermission(),
-    ) { granted ->
-        hasNotificationPermission = granted || UpdateNotificationManager.hasNotificationPermission(context)
-    }
-
-    val requestNotificationPermission: () -> Unit = {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
         }
     }
 
@@ -483,8 +418,13 @@ fun ArushiApp(
     }
     val localizedConfiguration = localizedContext.resources.configuration
 
+    val hostActivity = remember(context) { context.findActivity() }
+    val appContextForAuth = context.applicationContext
+    val isHindiUi = uiState.preferences.appLanguage == AppLanguage.HINDI
+
     var currentUser by remember { mutableStateOf(Firebase.auth.currentUser) }
     var showPreAuthPrivacy by remember { mutableStateOf(false) }
+    var authNoticeMessage by remember { mutableStateOf<String?>(null) }
 
     DisposableEffect(Unit) {
         val listener = FirebaseAuth.AuthStateListener { auth ->
@@ -492,6 +432,23 @@ fun ArushiApp(
         }
         Firebase.auth.addAuthStateListener(listener)
         onDispose { Firebase.auth.removeAuthStateListener(listener) }
+    }
+
+    LaunchedEffect(currentUser?.uid) {
+        if (currentUser != null) {
+            when (val sessionResult = verifyPersistedSession(isHindi = isHindiUi)) {
+                is SessionVerificationResult.Valid -> {
+                    currentUser = sessionResult.user
+                }
+                is SessionVerificationResult.OfflineCached -> {
+                    currentUser = sessionResult.user
+                }
+                is SessionVerificationResult.Invalidated -> {
+                    authNoticeMessage = sessionResult.reason
+                    currentUser = null
+                }
+            }
+        }
     }
 
     CompositionLocalProvider(
@@ -511,7 +468,21 @@ fun ArushiApp(
                     )
                 } else {
                     AuthScreen(
-                        onAuthSuccess = { currentUser = Firebase.auth.currentUser },
+                        hostActivity = hostActivity,
+                        appLanguage = uiState.preferences.appLanguage,
+                        initialNotice = authNoticeMessage,
+                        onAuthSuccess = { verifiedUser ->
+                            authNoticeMessage = null
+                            currentUser = verifiedUser
+                            val label = verifiedUser.displayName?.takeIf { it.isNotBlank() }
+                                ?: verifiedUser.email?.takeIf { it.isNotBlank() }
+                                ?: verifiedUser.uid.take(6)
+                            Toast.makeText(
+                                appContextForAuth,
+                                localizedContext.getString(R.string.auth_login_success_fmt, label),
+                                Toast.LENGTH_SHORT,
+                            ).show()
+                        },
                         onOpenPrivacyPolicy = { showPreAuthPrivacy = true },
                     )
                 }
@@ -535,7 +506,6 @@ fun ArushiApp(
                 ROUTE_SECURITY,
                 ROUTE_PRIVACY,
                 ROUTE_HELP,
-                ROUTE_ADMIN_UPDATES,
                 ROUTE_ASSISTANT_SETTINGS,
                 ROUTE_ACCOUNT,
                 ROUTE_VOICE_ROOMS,
@@ -701,8 +671,6 @@ fun ArushiApp(
                                         },
                                     )
                                 },
-                                onUpdateNowClicked = triggerUpdateNow,
-                                onDismissUpdateBanner = viewModel::dismissUpdateBanner,
                                 onSelectVoiceAssistantMode = viewModel::setVoiceAssistantMode,
                                 onDeleteMessage = viewModel::deleteMessage,
                                 onClearHistory = viewModel::clearHistory,
@@ -880,33 +848,6 @@ fun ArushiApp(
                                     viewModel.submitCommand(phrase)
                                     navigateToTab(ROUTE_HUD)
                                 },
-                                hasNotificationPermission = hasNotificationPermission,
-                                onRequestNotificationPermission = requestNotificationPermission,
-                                onSetNewFeatureNotifications = viewModel::setNewFeatureNotificationsEnabled,
-                                onSetAppUpdateNotifications = viewModel::setAppUpdateNotificationsEnabled,
-                                onSetImportantAnnouncements = viewModel::setImportantAnnouncementsEnabled,
-                                onCheckForUpdatesNow = viewModel::checkForUpdatesNow,
-                                onOpenAdminUpdates = {
-                                    navController.navigate(ROUTE_ADMIN_UPDATES) {
-                                        launchSingleTop = true
-                                    }
-                                },
-                                onSaveUpdateFeedConfig = viewModel::saveUpdateFeedConfig,
-                                onOpenAnyAppUpdate = {
-                                    val candidate = uiState.updateSnapshot.activeVersionUpdate
-                                        ?: uiState.updateSnapshot.activeSecurityBanner
-                                        ?: UpdateReleaseItem(
-                                            releaseId = "manual_external_update",
-                                            type = UpdateNotificationType.APP_UPDATE,
-                                            title = context.getString(R.string.update_verify_dialog_title),
-                                            description = "",
-                                            versionCode = 0,
-                                            versionName = BuildConfig.VERSION_NAME,
-                                            downloadUrl = UpdateEvaluationPolicy.defaultApkPureUrl(context.packageName),
-                                            source = UpdateSource.LOCAL_ADMIN,
-                                        )
-                                    pendingVerifiedUpdateItem = candidate
-                                },
                                 onSelectVoiceAssistantMode = viewModel::setVoiceAssistantMode,
                             )
                         }
@@ -962,18 +903,6 @@ fun ArushiApp(
                             )
                         }
 
-                        composable(ROUTE_ADMIN_UPDATES) {
-                            AdminUpdateScreen(
-                                state = uiState,
-                                onBack = { navController.popBackStack() },
-                                onPublishUpdate = viewModel::publishAdminUpdate,
-                                onSaveFeedConfig = viewModel::saveUpdateFeedConfig,
-                                onNotifyAgain = viewModel::notifyAnnouncementAgain,
-                                onDeleteAnnouncement = viewModel::deleteAnnouncement,
-                                onExportManifestJson = viewModel::exportUpdateManifestJson,
-                            )
-                        }
-
                         composable(ROUTE_ASSISTANT_SETTINGS) {
                             AssistantSettingsScreen(
                                 state = uiState,
@@ -1008,6 +937,12 @@ fun ArushiApp(
                                     }
                                 },
                                 onBack = { navController.popBackStack() },
+                                hostActivity = hostActivity,
+                                currentUser = currentUser,
+                                onSignedOut = {
+                                    authNoticeMessage = null
+                                    currentUser = null
+                                },
                             )
                         }
 
@@ -1027,55 +962,6 @@ fun ArushiApp(
                             )
                         }
                     }
-                }
-            }
-
-            if (uiState.updateSnapshot.isPlayUpdateDownloaded && !uiState.isScreenLockdownActive) {
-                PlayUpdateReadyBanner(
-                    onRestartToInstall = {
-                        runCatching { appUpdateManager.completeUpdate() }
-                    },
-                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
-                )
-            }
-
-            val activeVersionUpdate = uiState.updateSnapshot.activeVersionUpdate
-            if (pendingVerifiedUpdateItem == null &&
-                activeVersionUpdate != null &&
-                !uiState.isScreenLockdownActive &&
-                currentDestination?.route != ROUTE_ADMIN_UPDATES
-            ) {
-                UpdateAvailableDialog(
-                    item = activeVersionUpdate,
-                    language = uiState.preferences.appLanguage,
-                    onUpdateNow = { release ->
-                        triggerUpdateNow(release)
-                    },
-                    onLater = viewModel::snoozeUpdatePrompt,
-                )
-            }
-
-            pendingVerifiedUpdateItem?.let { verifyRelease ->
-                if (!uiState.isScreenLockdownActive) {
-                    val needsOwnerChallenge = (
-                        uiState.biometricProfile.isEnrolled ||
-                            uiState.biometricProfile.hasFallbackPin
-                        ) && !uiState.isBiometricSessionUnlocked
-                    VerifiedUpdateChooserDialog(
-                        item = verifyRelease,
-                        requiresOwnerChallenge = needsOwnerChallenge,
-                        onDismiss = { pendingVerifiedUpdateItem = null },
-                        onConfirmVerifiedLaunch = { release, verifiedUrl ->
-                            pendingVerifiedUpdateItem = null
-                            if (release.releaseId != "manual_external_update") {
-                                viewModel.dismissUpdateBanner(release)
-                            }
-                            viewModel.launchVerifiedExternalUpdate(
-                                item = release,
-                                customUrl = verifiedUrl,
-                            )
-                        },
-                    )
                 }
             }
 
@@ -1141,12 +1027,6 @@ fun ArushiApp(
             }
     }
     }
-}
-
-private tailrec fun Context.findActivity(): Activity? = when (this) {
-    is Activity -> this
-    is ContextWrapper -> baseContext.findActivity()
-    else -> null
 }
 
 private fun hasCallScreeningRoleHeld(context: Context): Boolean {

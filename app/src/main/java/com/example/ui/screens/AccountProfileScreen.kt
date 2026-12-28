@@ -1,5 +1,6 @@
 package com.example.ui.screens
 
+import android.app.Activity
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
@@ -62,6 +63,7 @@ import com.example.data.cloud.UserProfile
 import com.example.ui.AccountRoomsActionState
 import com.example.ui.CloudUiState
 import com.example.ui.theme.LocalHudAccents
+import com.google.firebase.auth.FirebaseUser
 
 @Composable
 fun AccountProfileScreen(
@@ -71,22 +73,37 @@ fun AccountProfileScreen(
     onVerifyAccessKey: (String) -> Unit,
     onOpenVoiceRooms: () -> Unit,
     onBack: () -> Unit,
+    hostActivity: Activity? = null,
+    currentUser: FirebaseUser? = null,
+    onSignedOut: () -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     val context = LocalContext.current
+    val activityContext = hostActivity ?: context
     val scope = rememberCoroutineScope()
-    val credentialManager = remember(context) { CredentialManager.create(context) }
+    val credentialManager = remember(activityContext) { CredentialManager.create(activityContext) }
     val hudAccents = LocalHudAccents.current
 
     val profile = (profileState as? CloudUiState.Success)?.data
-    var displayName by rememberSaveable(profile?.userId) { mutableStateOf(profile?.displayName.orEmpty()) }
-    var username by rememberSaveable(profile?.userId) { mutableStateOf(profile?.username.orEmpty()) }
-    var accessKeyInput by rememberSaveable { mutableStateOf("") }
+    val effectiveDisplayName = profile?.displayName?.takeIf { it.isNotBlank() }
+        ?: currentUser?.displayName?.takeIf { it.isNotBlank() }
+        ?: currentUser?.email?.substringBefore('@').orEmpty()
+    val effectiveEmail = profile?.email?.takeIf { it.isNotBlank() }
+        ?: currentUser?.email.orEmpty()
+    val effectivePhotoUrl = profile?.photoUrl?.takeIf { it.isNotBlank() }
+        ?: currentUser?.photoUrl?.toString()?.takeIf { it.isNotBlank() }
 
-    LaunchedEffect(profile?.displayName, profile?.username) {
-        if (profile != null) {
-            if (displayName.isBlank()) displayName = profile.displayName
-            if (username.isBlank()) username = profile.username
+    var displayName by rememberSaveable(profile?.userId, currentUser?.uid) { mutableStateOf(effectiveDisplayName) }
+    var username by rememberSaveable(profile?.userId, currentUser?.uid) { mutableStateOf(profile?.username.orEmpty()) }
+    var accessKeyInput by rememberSaveable { mutableStateOf("") }
+    var isSigningOut by remember { mutableStateOf(false) }
+
+    LaunchedEffect(profile?.displayName, profile?.username, currentUser?.displayName) {
+        if (displayName.isBlank() && effectiveDisplayName.isNotBlank()) {
+            displayName = effectiveDisplayName
+        }
+        if (profile != null && username.isBlank()) {
+            username = profile.username
         }
     }
 
@@ -183,9 +200,9 @@ fun AccountProfileScreen(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(12.dp),
                     ) {
-                        if (!profile?.photoUrl.isNullOrBlank()) {
+                        if (!effectivePhotoUrl.isNullOrBlank()) {
                             AsyncImage(
-                                model = profile?.photoUrl,
+                                model = effectivePhotoUrl,
                                 contentDescription = stringResource(R.string.account_profile_section),
                                 contentScale = ContentScale.Crop,
                                 modifier = Modifier
@@ -200,17 +217,27 @@ fun AccountProfileScreen(
                                 modifier = Modifier.size(56.dp),
                             )
                         }
-                        Column(modifier = Modifier.weight(1f)) {
+                        Column(
+                            modifier = Modifier.weight(1f),
+                            verticalArrangement = Arrangement.spacedBy(2.dp),
+                        ) {
                             Text(
-                                text = stringResource(R.string.account_profile_section),
+                                text = effectiveDisplayName.ifBlank { stringResource(R.string.account_profile_section) },
                                 style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
                                 color = MaterialTheme.colorScheme.onSurface,
                             )
-                            if (!profile?.email.isNullOrBlank()) {
+                            if (effectiveEmail.isNotBlank()) {
                                 Text(
-                                    text = "${stringResource(R.string.account_email_label)}: ${profile?.email}",
+                                    text = "${stringResource(R.string.account_email_label)}: $effectiveEmail",
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                            if (currentUser != null) {
+                                Text(
+                                    text = stringResource(R.string.auth_verified_badge),
+                                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Medium),
+                                    color = hudAccents.onlineEmerald,
                                 )
                             }
                         }
@@ -239,7 +266,7 @@ fun AccountProfileScreen(
                                 .testTag("account_username_input"),
                         )
                         Button(
-                            onClick = { onSaveProfile(displayName, username, profile?.photoUrl) },
+                            onClick = { onSaveProfile(displayName, username, effectivePhotoUrl) },
                             enabled = !actionState.isBusy && displayName.isNotBlank() && username.trim().length >= 3,
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -357,19 +384,39 @@ fun AccountProfileScreen(
             }
 
             OutlinedButton(
-                onClick = { performSignOut(credentialManager = credentialManager, scope = scope) },
+                onClick = {
+                    isSigningOut = true
+                    performSignOut(
+                        credentialManager = credentialManager,
+                        scope = scope,
+                        onSignOutComplete = {
+                            isSigningOut = false
+                            onSignedOut()
+                        },
+                    )
+                },
+                enabled = !isSigningOut,
                 modifier = Modifier
                     .fillMaxWidth()
                     .minimumInteractiveComponentSize()
                     .testTag("account_sign_out_button"),
             ) {
-                Icon(
-                    imageVector = Icons.AutoMirrored.Rounded.Logout,
-                    contentDescription = null,
-                    modifier = Modifier.size(18.dp),
-                )
-                Spacer(modifier = Modifier.width(6.dp))
-                Text(stringResource(R.string.account_sign_out_btn))
+                if (isSigningOut) {
+                    CircularProgressIndicator(
+                        modifier = Modifier.size(18.dp),
+                        strokeWidth = 2.dp,
+                    )
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text(stringResource(R.string.auth_signing_out))
+                } else {
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Rounded.Logout,
+                        contentDescription = null,
+                        modifier = Modifier.size(18.dp),
+                    )
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text(stringResource(R.string.account_sign_out_btn))
+                }
             }
         }
     }

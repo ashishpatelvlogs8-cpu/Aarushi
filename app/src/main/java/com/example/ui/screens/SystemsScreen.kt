@@ -99,7 +99,6 @@ import com.example.ui.components.CustomWakePhraseDialog
 import com.example.ui.components.HudThemeMenuSheet
 import com.example.ui.components.HudThemeQuickPicker
 import com.example.ui.components.ReactorThemePicker
-import com.example.ui.components.SmartUpdateSettingsCard
 import com.example.ui.components.VoiceBiometricSettingsCard
 import com.example.ui.components.VoiceSynthesisControls
 import com.example.ui.components.WakeWordPhraseControls
@@ -173,15 +172,6 @@ fun SystemsScreen(
     onOpenPrivacyPolicy: () -> Unit,
     onOpenHelpSupport: () -> Unit,
     onRunExampleCommand: (String) -> Unit,
-    hasNotificationPermission: Boolean = true,
-    onRequestNotificationPermission: () -> Unit = {},
-    onSetNewFeatureNotifications: (Boolean) -> Unit = {},
-    onSetAppUpdateNotifications: (Boolean) -> Unit = {},
-    onSetImportantAnnouncements: (Boolean) -> Unit = {},
-    onCheckForUpdatesNow: () -> Unit = {},
-    onOpenAdminUpdates: () -> Unit = {},
-    onSaveUpdateFeedConfig: (String, Int) -> Unit = { _, _ -> },
-    onOpenAnyAppUpdate: () -> Unit = {},
     onSelectVoiceAssistantMode: (VoiceAssistantMode) -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
@@ -409,23 +399,6 @@ fun SystemsScreen(
                     onTestVoice = { onTestVoice(testPhrase) },
                     onRequestPhonePermissions = onRequestPhonePermissions,
                     onRequestCallScreeningRole = onRequestCallScreeningRole,
-                )
-            }
-
-            // Smart Update & Notification Settings Card
-            item {
-                SmartUpdateSettingsCard(
-                    preferences = state.preferences,
-                    updateSnapshot = state.updateSnapshot,
-                    hasNotificationPermission = hasNotificationPermission,
-                    onRequestNotificationPermission = onRequestNotificationPermission,
-                    onSetNewFeatureNotifications = onSetNewFeatureNotifications,
-                    onSetAppUpdateNotifications = onSetAppUpdateNotifications,
-                    onSetImportantAnnouncements = onSetImportantAnnouncements,
-                    onCheckForUpdatesNow = onCheckForUpdatesNow,
-                    onOpenAdminUpdates = onOpenAdminUpdates,
-                    onSaveUpdateFeedConfig = onSaveUpdateFeedConfig,
-                    onOpenAnyAppUpdate = onOpenAnyAppUpdate,
                 )
             }
 

@@ -9,11 +9,11 @@ import org.junit.Test
 class PrivacyPolicyContentTest {
 
     @Test
-    fun `hindi policy document includes all 12 numbered sections and required details`() {
+    fun `hindi policy document includes all 16 numbered sections and required details`() {
         val doc = PrivacyPolicyContent.forLanguage(AppLanguage.HINDI)
-        assertEquals(12, doc.sections.size)
-        assertEquals((1..12).toList(), doc.sections.map { it.number })
-        assertTrue(doc.lastUpdatedLabel.contains("12 दिसंबर 2026"))
+        assertEquals(16, doc.sections.size)
+        assertEquals((1..16).toList(), doc.sections.map { it.number })
+        assertTrue(doc.lastUpdatedLabel.contains("27 दिसंबर 2026"))
         assertTrue(doc.developerNameLabel.contains("आशिष पटेल"))
         assertTrue(doc.developerNameLabel.contains("Ashish Patel"))
         assertEquals("ashishpatelvnd@gmail.com", doc.developerEmail)
@@ -22,18 +22,22 @@ class PrivacyPolicyContentTest {
             doc.whatsAppSupportUrl,
         )
         assertTrue(doc.sections[1].bullets.any { it.contains("Voice Command") })
-        assertTrue(doc.sections[7].bullets.any { it.contains("WhatsApp") })
-        assertTrue(doc.sections[10].paragraphs.any { it.contains("Settings") })
+        assertTrue(doc.sections[6].paragraphs.any { it.contains("कॉन्टैक्ट्स") })
+        assertTrue(doc.sections[9].paragraphs.any { it.contains("Voice Rooms") })
+        assertTrue(doc.sections[11].bullets.any { it.contains("WhatsApp") })
+        assertTrue(doc.sections[14].paragraphs.any { it.contains("Settings") })
     }
 
     @Test
-    fun `english policy document includes all 12 sections and contact info`() {
+    fun `english policy document includes all 16 sections and contact info`() {
         val doc = PrivacyPolicyContent.forLanguage(AppLanguage.ENGLISH)
-        assertEquals(12, doc.sections.size)
-        assertEquals((1..12).toList(), doc.sections.map { it.number })
-        assertTrue(doc.lastUpdatedLabel.contains("December 12, 2026"))
+        assertEquals(16, doc.sections.size)
+        assertEquals((1..16).toList(), doc.sections.map { it.number })
+        assertTrue(doc.lastUpdatedLabel.contains("December 27, 2026"))
         assertTrue(doc.developerNameLabel.contains("Ashish Patel"))
         assertEquals("ashishpatelvnd@gmail.com", doc.developerEmail)
-        assertTrue(doc.sections[7].paragraphs.any { it.contains("Help Me") })
+        assertTrue(doc.sections[6].paragraphs.any { it.contains("contacts") })
+        assertTrue(doc.sections[9].paragraphs.any { it.contains("Voice Rooms") })
+        assertTrue(doc.sections[11].paragraphs.any { it.contains("Help Me") })
     }
 }

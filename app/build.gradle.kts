@@ -1,5 +1,4 @@
 import com.google.gms.googleservices.GoogleServicesPlugin.MissingGoogleServicesStrategy
-import java.util.Properties
 
 plugins {
   alias(libs.plugins.android.application)
@@ -19,17 +18,6 @@ android {
     targetSdk = 36
     versionCode = 2
     versionName = "1.1.0"
-
-    val envProps = Properties().apply {
-      val envFile = rootProject.file(".env")
-      if (envFile.exists()) {
-        envFile.inputStream().use { load(it) }
-      }
-    }
-    val rawUpdateManifestUrl = (envProps.getProperty("UPDATE_MANIFEST_URL")
-      ?: System.getenv("UPDATE_MANIFEST_URL")
-      ?: "").trim().replace("\"", "\\\"")
-    buildConfigField("String", "DEFAULT_UPDATE_FEED_URL", "\"$rawUpdateManifestUrl\"")
 
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
   }
@@ -88,7 +76,6 @@ secrets {
   propertiesFileName = ".env"
   defaultPropertiesFileName = ".env.example"
   ignoreList.add("FIREBASE_APPCHECK_DEBUG_TOKEN")
-  ignoreList.add("UPDATE_MANIFEST_URL")
 }
 
 googleServices { missingGoogleServicesStrategy = MissingGoogleServicesStrategy.WARN }
@@ -132,8 +119,8 @@ dependencies {
   implementation(libs.firebase.appcheck.debug)
   implementation(libs.kotlinx.coroutines.android)
   implementation(libs.kotlinx.coroutines.core)
-  implementation(libs.play.app.update)
-  implementation(libs.play.app.update.ktx)
+  // implementation(libs.play.app.update)
+  // implementation(libs.play.app.update.ktx)
   // implementation(libs.logging.interceptor)
   // implementation(libs.moshi.kotlin)
   // implementation(libs.okhttp)

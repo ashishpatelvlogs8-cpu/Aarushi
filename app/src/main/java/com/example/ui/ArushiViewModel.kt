@@ -76,20 +76,7 @@ import com.example.voice.WakeWordMatcher
 import com.example.voice.WakeWordOfflineMode
 import com.example.voice.WakeWordServiceCoordinator
 import com.example.voice.WakeWordServiceState
-import com.example.BuildConfig
 import com.example.R
-import com.example.update.PlayInAppUpdateChecker
-import com.example.update.PlayUpdateProbeResult
-import com.example.update.UpdateCheckScheduler
-import com.example.update.UpdateEvaluationPolicy
-import com.example.update.UpdateNotificationManager
-import com.example.update.UpdateNotificationType
-import com.example.update.UpdateReleaseItem
-import com.example.update.UpdateRepository
-import com.google.android.play.core.appupdate.AppUpdateInfo
-import com.google.android.play.core.install.model.AppUpdateType
-import android.net.Uri
-import android.widget.Toast
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -121,29 +108,6 @@ enum class CorePhase {
     SPEAKING,
 }
 
-data class UpdateUiSnapshot(
-    val announcements: List<UpdateReleaseItem> = emptyList(),
-    val activeVersionUpdate: UpdateReleaseItem? = null,
-    val activeSecurityBanner: UpdateReleaseItem? = null,
-    val activeNewFeatureBanner: UpdateReleaseItem? = null,
-    val isCheckingUpdates: Boolean = false,
-    val updateStatusMessage: String? = null,
-    val adminActionMessage: String? = null,
-    val playUpdateAvailableInfo: AppUpdateInfo? = null,
-    val playUpdatePreferredType: Int = AppUpdateType.FLEXIBLE,
-    val playInProgressInfo: AppUpdateInfo? = null,
-    val isPlayUpdateDownloaded: Boolean = false,
-    val isPlayAutoCheckAvailable: Boolean = false,
-    val hasRemoteFeedConfigured: Boolean = false,
-)
-
-private data class UpdateTransientState(
-    val isChecking: Boolean = false,
-    val statusMessage: String? = null,
-    val adminActionMessage: String? = null,
-    val playProbe: PlayUpdateProbeResult = PlayUpdateProbeResult.UpToDate,
-)
-
 data class ArushiHudUiState(
     val corePhase: CorePhase = CorePhase.IDLE,
     val voiceState: VoiceEngineState = VoiceEngineState(),
@@ -172,7 +136,6 @@ data class ArushiHudUiState(
     val lockdownMessage: String? = null,
     val isDeviceAdminActive: Boolean = false,
     val isMicMuted: Boolean = false,
-    val updateSnapshot: UpdateUiSnapshot = UpdateUiSnapshot(),
 )
 
 data class CreativeStudioUiState(
@@ -217,7 +180,6 @@ private sealed interface PendingProtectedAction {
     data class UpdateAllowPinOnVoiceFail(val allowed: Boolean) : PendingProtectedAction
     data class UpdateAllowPinWhenOffline(val allowed: Boolean) : PendingProtectedAction
     data object ResetUnauthorizedStrikes : PendingProtectedAction
-    data class VerifiedExternalUpdate(val targetUrl: String) : PendingProtectedAction
     data object TestOnly : PendingProtectedAction
 }
 
@@ -237,23 +199,6 @@ class ArushiViewModel(application: Application) : AndroidViewModel(application) 
     private val aiRepository: ArushiAiRepository = FirebaseArushiAiRepository()
     private val commandEngine = DeviceCommandEngine(application, localRepository)
     private val actionExecutionManager = ActionExecutionManager(commandEngine)
-    private val updateRepository = UpdateRepository(
-        appContext = application,
-        dao = database.updateAnnouncementDao(),
-        prefsRepo = preferencesRepository,
-    )
-
-    private val isCheckingUpdatesFlow = MutableStateFlow(false)
-    private val updateStatusMessageFlow = MutableStateFlow<String?>(null)
-    private val adminActionMessageFlow = MutableStateFlow<String?>(null)
-    private val playProbeResultFlow = MutableStateFlow<PlayUpdateProbeResult>(PlayUpdateProbeResult.UpToDate)
-    private val updateTransientFlow: Flow<UpdateTransientState> = combine(
-        isCheckingUpdatesFlow,
-        updateStatusMessageFlow,
-        adminActionMessageFlow,
-        playProbeResultFlow,
-        ::UpdateTransientState,
-    )
 
     private val voiceEngine = VoiceEngineManager(application) { spokenText ->
         submitCommand(spokenText, isVoiceInput = true)
@@ -311,48 +256,8 @@ class ArushiViewModel(application: Application) : AndroidViewModel(application) 
     private val filteredHistoryFlow: Flow<List<ChatMessageEntity>> = historyCriteriaFlow
         .flatMapLatest { criteria -> localRepository.queryHistory(criteria) }
 
-    private val updateSnapshotFlow: Flow<UpdateUiSnapshot> = combine(
-        updateRepository.announcements,
-        preferencesRepository.preferences,
-        updateTransientFlow,
-    ) { announcements, prefs, transient ->
-        val evaluation = UpdateEvaluationPolicy.evaluate(
-            releases = announcements,
-            installedVersionCode = BuildConfig.VERSION_CODE,
-            prefs = prefs,
-        )
-        val effectiveFeed = UpdateEvaluationPolicy.resolveEffectiveFeedUrl(
-            savedFeedUrl = prefs.updateFeedUrl,
-            buildDefaultFeedUrl = BuildConfig.DEFAULT_UPDATE_FEED_URL,
-        )
-        val playAvailable = transient.playProbe as? PlayUpdateProbeResult.UpdateAvailable
-        val playInProgress = transient.playProbe as? PlayUpdateProbeResult.UpdateInProgress
-        val preferredPlayType = when {
-            playAvailable != null && playAvailable.updatePriority >= 4 && playAvailable.isImmediateAllowed ->
-                AppUpdateType.IMMEDIATE
-            playAvailable != null && playAvailable.isFlexibleAllowed -> AppUpdateType.FLEXIBLE
-            else -> AppUpdateType.IMMEDIATE
-        }
-        UpdateUiSnapshot(
-            announcements = announcements,
-            activeVersionUpdate = evaluation.activeVersionUpdate,
-            activeSecurityBanner = evaluation.activeSecurityBanner,
-            activeNewFeatureBanner = evaluation.activeNewFeatureBanner,
-            isCheckingUpdates = transient.isChecking,
-            updateStatusMessage = transient.statusMessage,
-            adminActionMessage = transient.adminActionMessage,
-            playUpdateAvailableInfo = playAvailable?.appUpdateInfo,
-            playUpdatePreferredType = preferredPlayType,
-            playInProgressInfo = playInProgress?.appUpdateInfo,
-            isPlayUpdateDownloaded = transient.playProbe is PlayUpdateProbeResult.UpdateDownloadedReadyToInstall,
-            isPlayAutoCheckAvailable = transient.playProbe !is PlayUpdateProbeResult.Unavailable,
-            hasRemoteFeedConfigured = effectiveFeed.isNotEmpty(),
-        )
-    }
-
     init {
         WakeWordServiceCoordinator.setUiObserverActive(true)
-        UpdateNotificationManager.ensureChannels(application)
         viewModelScope.launch {
             val initialPrefs = preferencesRepository.preferences.first()
             val initialLang = initialPrefs.appLanguage
@@ -384,14 +289,6 @@ class ArushiViewModel(application: Application) : AndroidViewModel(application) 
                 getApplication(),
                 initialLang.recognitionTag,
             )
-            UpdateCheckScheduler.schedulePeriodicChecks(
-                getApplication(),
-                initialPrefs.updateCheckIntervalHours,
-            )
-            runCatching {
-                val summary = updateRepository.checkForUpdates()
-                playProbeResultFlow.value = summary.playProbeResult
-            }
         }
         viewModelScope.launch {
             preferencesRepository.preferences.collect { prefs ->
@@ -565,7 +462,6 @@ class ArushiViewModel(application: Application) : AndroidViewModel(application) 
         enrollUiStateFlow,
         verifyUiStateFlow,
         ownerGuardSnapshotFlow,
-        updateSnapshotFlow,
         localRepository.reminders,
     ) { values ->
         val voice = values[0] as VoiceEngineState
@@ -593,9 +489,8 @@ class ArushiViewModel(application: Application) : AndroidViewModel(application) 
         val enrollUi = values[17] as BiometricEnrollmentUiState
         val verifyUi = values[18] as BiometricVerificationUiState
         val guardSnapshot = values[19] as OwnerGuardSnapshot
-        val updateSnapshot = values[20] as UpdateUiSnapshot
         @Suppress("UNCHECKED_CAST")
-        val reminders = values[21] as List<DailyReminderEntity>
+        val reminders = values[20] as List<DailyReminderEntity>
 
         val isSessionUnlocked = biometricProfile.isSecurityArmed && unlockedUntilMs > nowMs
         val remainingLabel = if (isSessionUnlocked && unlockedUntilMs < Long.MAX_VALUE / 2L) {
@@ -642,7 +537,6 @@ class ArushiViewModel(application: Application) : AndroidViewModel(application) 
             lockdownMessage = guardSnapshot.lockdownMessage,
             isDeviceAdminActive = guardSnapshot.isDeviceAdminActive,
             isMicMuted = wakeWord.isMutedByUser,
-            updateSnapshot = updateSnapshot,
         )
     }.stateIn(
         scope = viewModelScope,
@@ -2603,9 +2497,6 @@ class ArushiViewModel(application: Application) : AndroidViewModel(application) 
             PendingProtectedAction.ResetUnauthorizedStrikes -> {
                 unauthorizedStrikeCountFlow.value = 0
             }
-            is PendingProtectedAction.VerifiedExternalUpdate -> {
-                launchExternalUpdateChooser(action.targetUrl)
-            }
             PendingProtectedAction.TestOnly,
             null -> Unit
         }
@@ -3381,219 +3272,6 @@ class ArushiViewModel(application: Application) : AndroidViewModel(application) 
             streamingReplyText.value = null
         }
     }
-
-    fun setNewFeatureNotificationsEnabled(enabled: Boolean) {
-        viewModelScope.launch { preferencesRepository.setNewFeatureNotificationsEnabled(enabled) }
-    }
-
-    fun setAppUpdateNotificationsEnabled(enabled: Boolean) {
-        viewModelScope.launch { preferencesRepository.setAppUpdateNotificationsEnabled(enabled) }
-    }
-
-    fun setImportantAnnouncementsEnabled(enabled: Boolean) {
-        viewModelScope.launch { preferencesRepository.setImportantAnnouncementsEnabled(enabled) }
-    }
-
-    fun saveUpdateFeedConfig(feedUrl: String, intervalHours: Int) {
-        viewModelScope.launch {
-            val cleanUrl = UpdateEvaluationPolicy.normalizeHttpsFeedUrl(feedUrl)
-            if (cleanUrl.isNotEmpty() && !UpdateEvaluationPolicy.isValidRemoteFeedUrl(cleanUrl)) {
-                adminActionMessageFlow.value = getApplication<Application>().getString(R.string.admin_feed_https_invalid)
-                return@launch
-            }
-            preferencesRepository.setUpdateFeedUrl(cleanUrl)
-            preferencesRepository.setUpdateCheckIntervalHours(intervalHours)
-            UpdateCheckScheduler.schedulePeriodicChecks(getApplication(), intervalHours)
-            adminActionMessageFlow.value = if (cleanUrl.isNotEmpty()) {
-                getApplication<Application>().getString(
-                    R.string.update_status_feed_saved,
-                    intervalHours,
-                )
-            } else {
-                getApplication<Application>().getString(R.string.update_status_feed_cleared)
-            }
-            checkForUpdatesNow()
-        }
-    }
-
-    fun refreshPlayUpdateState() {
-        viewModelScope.launch {
-            playProbeResultFlow.value = PlayInAppUpdateChecker.probePlayStore(getApplication())
-        }
-    }
-
-    fun checkForUpdatesIfStale() {
-        viewModelScope.launch {
-            val prefs = preferencesRepository.preferences.first()
-            if (UpdateEvaluationPolicy.shouldAutoCheckOnResume(prefs.lastUpdateCheckedAtMs)) {
-                checkForUpdatesNow(silent = true)
-            } else {
-                refreshPlayUpdateState()
-            }
-        }
-    }
-
-    fun checkForUpdatesNow(silent: Boolean = false) {
-        if (isCheckingUpdatesFlow.value) return
-        viewModelScope.launch {
-            isCheckingUpdatesFlow.value = true
-            if (!silent) {
-                updateStatusMessageFlow.value = null
-            }
-            try {
-                val summary = updateRepository.checkForUpdates()
-                playProbeResultFlow.value = summary.playProbeResult
-                if (!silent) {
-                    val app = getApplication<Application>()
-                    val activeCandidate = summary.evaluation.activeVersionUpdate
-                        ?: summary.evaluation.activeSecurityBanner
-                        ?: summary.evaluation.activeNewFeatureBanner
-                    updateStatusMessageFlow.value = when {
-                        !summary.remoteError.isNullOrBlank() -> summary.remoteError
-                        activeCandidate != null -> app.getString(R.string.update_status_found, activeCandidate.title)
-                        !summary.hasRemoteFeedConfigured &&
-                            summary.playProbeResult is PlayUpdateProbeResult.Unavailable ->
-                            app.getString(R.string.update_status_up_to_date_no_feed, BuildConfig.VERSION_NAME)
-                        else -> app.getString(R.string.update_status_up_to_date, BuildConfig.VERSION_NAME)
-                    }
-                }
-            } finally {
-                isCheckingUpdatesFlow.value = false
-            }
-        }
-    }
-
-    fun snoozeUpdatePrompt(item: UpdateReleaseItem) {
-        viewModelScope.launch { updateRepository.snoozeUpdate(item) }
-    }
-
-    fun dismissUpdateBanner(item: UpdateReleaseItem) {
-        viewModelScope.launch { updateRepository.dismissBanner(item) }
-    }
-
-    fun openUpdateUrl(item: UpdateReleaseItem) {
-        val app = getApplication<Application>()
-        val externalUrl = UpdateEvaluationPolicy.resolveExternalUpdateUrl(item, app.packageName)
-        launchVerifiedExternalUpdate(item = item, customUrl = externalUrl)
-    }
-
-    fun launchVerifiedExternalUpdate(item: UpdateReleaseItem, customUrl: String) {
-        val app = getApplication<Application>()
-        val candidate = customUrl.trim().ifBlank {
-            UpdateEvaluationPolicy.resolveExternalUpdateUrl(item, app.packageName)
-        }
-        val normalizedUrl = UpdateEvaluationPolicy.normalizeHttpsFeedUrl(candidate)
-        if (!UpdateEvaluationPolicy.isValidRemoteFeedUrl(normalizedUrl)) {
-            Toast.makeText(
-                app,
-                app.getString(R.string.update_verify_need_https_err),
-                Toast.LENGTH_SHORT,
-            ).show()
-            return
-        }
-        val report = UpdateEvaluationPolicy.verifyUpdateRelease(
-            item = item,
-            installedVersionCode = BuildConfig.VERSION_CODE,
-            targetUrl = normalizedUrl,
-            requiresOwnerVerification = false,
-            isOwnerVerified = true,
-        )
-        if (!report.canProceed) {
-            Toast.makeText(
-                app,
-                app.getString(R.string.update_verify_downgrade_err),
-                Toast.LENGTH_SHORT,
-            ).show()
-            return
-        }
-
-        viewModelScope.launch {
-            val profile = biometricRepository.profile.first()
-            val needsOwnerChallenge = (profile.isEnrolled || profile.hasFallbackPin) &&
-                !isSessionUnlockedNow(profile)
-            if (needsOwnerChallenge) {
-                val hostLabel = runCatching { Uri.parse(normalizedUrl).host }.getOrNull()
-                    ?.takeIf { it.isNotBlank() }
-                    ?: normalizedUrl
-                openVerifyChallenge(
-                    action = PendingProtectedAction.VerifiedExternalUpdate(normalizedUrl),
-                    label = app.getString(R.string.update_verify_challenge_label),
-                    preview = hostLabel,
-                    profile = profile,
-                    warningStrike = 0,
-                )
-            } else {
-                launchExternalUpdateChooser(normalizedUrl)
-            }
-        }
-    }
-
-    private fun launchExternalUpdateChooser(httpsUrl: String) {
-        if (!UpdateEvaluationPolicy.isValidRemoteFeedUrl(httpsUrl)) return
-        val app = getApplication<Application>()
-        val viewIntent = Intent(Intent.ACTION_VIEW, Uri.parse(httpsUrl))
-        val chooserIntent = Intent.createChooser(
-            viewIntent,
-            app.getString(R.string.update_chooser_title),
-        ).apply {
-            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-        }
-        runCatching { app.startActivity(chooserIntent) }.onFailure {
-            Toast.makeText(
-                app,
-                app.getString(R.string.update_link_open_error),
-                Toast.LENGTH_SHORT,
-            ).show()
-        }
-    }
-
-    fun publishAdminUpdate(
-        type: UpdateNotificationType,
-        title: String,
-        description: String,
-        versionCode: Int,
-        versionName: String,
-        downloadUrl: String,
-        isImportantSecurity: Boolean,
-    ) {
-        viewModelScope.launch {
-            val result = updateRepository.publishAnnouncement(
-                type = type,
-                title = title,
-                description = description,
-                versionCode = versionCode,
-                versionName = versionName,
-                downloadUrl = downloadUrl,
-                isImportantSecurity = isImportantSecurity,
-            )
-            result.onSuccess { saved ->
-                adminActionMessageFlow.value = getApplication<Application>().getString(
-                    R.string.update_status_published,
-                    saved.title,
-                )
-            }.onFailure { err ->
-                adminActionMessageFlow.value = err.localizedMessage
-            }
-        }
-    }
-
-    fun notifyAnnouncementAgain(item: UpdateReleaseItem) {
-        viewModelScope.launch {
-            val posted = updateRepository.notifyAgain(item)
-            val app = getApplication<Application>()
-            adminActionMessageFlow.value = if (posted) {
-                app.getString(R.string.update_status_published, item.title)
-            } else {
-                app.getString(R.string.update_perm_missing_note)
-            }
-        }
-    }
-
-    fun deleteAnnouncement(id: Long) {
-        viewModelScope.launch { updateRepository.deleteAnnouncement(id) }
-    }
-
-    suspend fun exportUpdateManifestJson(): String = updateRepository.exportManifestJson()
 
     fun selectCreativeKind(kind: EntertainmentKind) {
         val defaultCat = CreativeEntertainmentCatalog.defaultCategoryFor(kind)

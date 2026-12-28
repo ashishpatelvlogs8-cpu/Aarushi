@@ -109,17 +109,6 @@ data class VoicePreferences(
     val syncReactorWithHudTheme: Boolean = true,
     val hapticFeedback: Boolean = true,
     val darkHudTheme: Boolean = true,
-    val newFeatureNotificationsEnabled: Boolean = true,
-    val appUpdateNotificationsEnabled: Boolean = true,
-    val importantAnnouncementsEnabled: Boolean = true,
-    val updateCheckIntervalHours: Int = 12,
-    val updateFeedUrl: String = "",
-    val lastUpdateCheckedAtMs: Long = 0L,
-    val lastNotifiedUpdateId: String = "",
-    val lastNotifiedVersionCode: Int = 0,
-    val dismissedBannerReleaseId: String = "",
-    val deferredUpdateVersionCode: Int = 0,
-    val deferredUntilTimestampMs: Long = 0L,
     val voiceAssistantMode: VoiceAssistantMode = VoiceAssistantMode.OLD_ASSISTANT,
 ) {
     val isNewFemaleAssistant: Boolean
@@ -167,17 +156,6 @@ class VoicePreferencesRepository(private val context: Context) {
         val SYNC_REACTOR_WITH_HUD = booleanPreferencesKey("sync_reactor_with_hud")
         val HAPTIC_FEEDBACK = booleanPreferencesKey("haptic_feedback")
         val DARK_HUD_THEME = booleanPreferencesKey("dark_hud_theme")
-        val NOTIF_NEW_FEATURES = booleanPreferencesKey("notif_new_features")
-        val NOTIF_APP_UPDATES = booleanPreferencesKey("notif_app_updates")
-        val NOTIF_IMPORTANT_ANNOUNCEMENTS = booleanPreferencesKey("notif_important_announcements")
-        val UPDATE_CHECK_INTERVAL_HOURS = intPreferencesKey("update_check_interval_hours")
-        val UPDATE_FEED_URL = stringPreferencesKey("update_feed_url")
-        val LAST_UPDATE_CHECKED_AT_MS = longPreferencesKey("last_update_checked_at_ms")
-        val LAST_NOTIFIED_UPDATE_ID = stringPreferencesKey("last_notified_update_id")
-        val LAST_NOTIFIED_VERSION_CODE = intPreferencesKey("last_notified_version_code")
-        val DISMISSED_BANNER_RELEASE_ID = stringPreferencesKey("dismissed_banner_release_id")
-        val DEFERRED_UPDATE_VERSION_CODE = intPreferencesKey("deferred_update_version_code")
-        val DEFERRED_UNTIL_TIMESTAMP_MS = longPreferencesKey("deferred_until_timestamp_ms")
         val VOICE_ASSISTANT_MODE = stringPreferencesKey("voice_assistant_mode")
     }
 
@@ -244,17 +222,6 @@ class VoicePreferencesRepository(private val context: Context) {
             syncReactorWithHudTheme = prefs[Keys.SYNC_REACTOR_WITH_HUD] ?: true,
             hapticFeedback = prefs[Keys.HAPTIC_FEEDBACK] ?: true,
             darkHudTheme = prefs[Keys.DARK_HUD_THEME] ?: true,
-            newFeatureNotificationsEnabled = prefs[Keys.NOTIF_NEW_FEATURES] ?: true,
-            appUpdateNotificationsEnabled = prefs[Keys.NOTIF_APP_UPDATES] ?: true,
-            importantAnnouncementsEnabled = prefs[Keys.NOTIF_IMPORTANT_ANNOUNCEMENTS] ?: true,
-            updateCheckIntervalHours = (prefs[Keys.UPDATE_CHECK_INTERVAL_HOURS] ?: 12).coerceIn(1, 72),
-            updateFeedUrl = prefs[Keys.UPDATE_FEED_URL] ?: "",
-            lastUpdateCheckedAtMs = prefs[Keys.LAST_UPDATE_CHECKED_AT_MS] ?: 0L,
-            lastNotifiedUpdateId = prefs[Keys.LAST_NOTIFIED_UPDATE_ID] ?: "",
-            lastNotifiedVersionCode = prefs[Keys.LAST_NOTIFIED_VERSION_CODE] ?: 0,
-            dismissedBannerReleaseId = prefs[Keys.DISMISSED_BANNER_RELEASE_ID] ?: "",
-            deferredUpdateVersionCode = prefs[Keys.DEFERRED_UPDATE_VERSION_CODE] ?: 0,
-            deferredUntilTimestampMs = prefs[Keys.DEFERRED_UNTIL_TIMESTAMP_MS] ?: 0L,
             voiceAssistantMode = assistantMode,
         )
     }
@@ -417,59 +384,6 @@ class VoicePreferencesRepository(private val context: Context) {
             it[Keys.VOICE_VOLUME] = VoiceSynthesisConfig.DEFAULT_VOICE_VOLUME
             it[Keys.PREFER_FEMALE_VOICE] = true
             it.remove(Keys.PREFERRED_VOICE_NAME)
-        }
-    }
-
-    suspend fun setNewFeatureNotificationsEnabled(enabled: Boolean) {
-        context.voiceDataStore.edit { it[Keys.NOTIF_NEW_FEATURES] = enabled }
-    }
-
-    suspend fun setAppUpdateNotificationsEnabled(enabled: Boolean) {
-        context.voiceDataStore.edit { it[Keys.NOTIF_APP_UPDATES] = enabled }
-    }
-
-    suspend fun setImportantAnnouncementsEnabled(enabled: Boolean) {
-        context.voiceDataStore.edit { it[Keys.NOTIF_IMPORTANT_ANNOUNCEMENTS] = enabled }
-    }
-
-    suspend fun setUpdateFeedUrl(url: String) {
-        context.voiceDataStore.edit { it[Keys.UPDATE_FEED_URL] = url.trim() }
-    }
-
-    suspend fun setUpdateCheckIntervalHours(hours: Int) {
-        context.voiceDataStore.edit { it[Keys.UPDATE_CHECK_INTERVAL_HOURS] = hours.coerceIn(1, 72) }
-    }
-
-    suspend fun recordUpdateChecked(timestampMs: Long) {
-        context.voiceDataStore.edit { it[Keys.LAST_UPDATE_CHECKED_AT_MS] = timestampMs }
-    }
-
-    suspend fun markUpdateNotified(releaseId: String, versionCode: Int) {
-        context.voiceDataStore.edit {
-            it[Keys.LAST_NOTIFIED_UPDATE_ID] = releaseId
-            if (versionCode > (it[Keys.LAST_NOTIFIED_VERSION_CODE] ?: 0)) {
-                it[Keys.LAST_NOTIFIED_VERSION_CODE] = versionCode
-            }
-        }
-    }
-
-    suspend fun snoozeUpdateVersion(versionCode: Int, releaseId: String, untilMs: Long) {
-        context.voiceDataStore.edit {
-            it[Keys.DEFERRED_UPDATE_VERSION_CODE] = versionCode
-            it[Keys.DEFERRED_UNTIL_TIMESTAMP_MS] = untilMs
-            it[Keys.DISMISSED_BANNER_RELEASE_ID] = releaseId
-        }
-    }
-
-    suspend fun dismissUpdateBanner(releaseId: String) {
-        context.voiceDataStore.edit { it[Keys.DISMISSED_BANNER_RELEASE_ID] = releaseId }
-    }
-
-    suspend fun clearUpdateSnoozeAndDismissal() {
-        context.voiceDataStore.edit {
-            it.remove(Keys.DISMISSED_BANNER_RELEASE_ID)
-            it.remove(Keys.DEFERRED_UPDATE_VERSION_CODE)
-            it.remove(Keys.DEFERRED_UNTIL_TIMESTAMP_MS)
         }
     }
 

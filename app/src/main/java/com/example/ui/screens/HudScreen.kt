@@ -120,9 +120,7 @@ import com.example.ui.components.CustomizeShortcutsBottomSheet
 import com.example.ui.components.HudAudioVisualizerRing
 import com.example.ui.components.HudVisualizerMath
 import com.example.ui.components.HudWaveformRibbon
-import com.example.ui.components.ImportantSecurityBanner
 import com.example.ui.components.MessageCard
-import com.example.ui.components.NewFeatureHighlightBanner
 import com.example.ui.components.QuickCommandRow
 import com.example.ui.components.RoutineExecutionBanner
 import com.example.ui.components.StreamingReplyCard
@@ -132,7 +130,6 @@ import com.example.ui.components.TranscriptDrawerSheet
 import com.example.ui.components.VoiceSettingsBottomSheet
 import com.example.ui.theme.LocalHudAccents
 import com.example.ui.theme.reactorPaletteFor
-import com.example.update.UpdateReleaseItem
 
 @Composable
 fun HudScreen(
@@ -180,8 +177,6 @@ fun HudScreen(
     onToggleMute: () -> Unit = {},
     onEndOrStartSession: () -> Unit = {},
     onMinimizeApp: () -> Unit = {},
-    onUpdateNowClicked: (UpdateReleaseItem) -> Unit = {},
-    onDismissUpdateBanner: (UpdateReleaseItem) -> Unit = {},
     onSelectVoiceAssistantMode: (VoiceAssistantMode) -> Unit = {},
     onDeleteMessage: (Long) -> Unit = {},
     onClearHistory: () -> Unit = {},
@@ -272,22 +267,6 @@ fun HudScreen(
                         .weight(0.55f)
                         .fillMaxHeight(),
                 ) {
-                    state.updateSnapshot.activeSecurityBanner?.let { secBanner ->
-                        ImportantSecurityBanner(
-                            item = secBanner,
-                            onUpdateNow = onUpdateNowClicked,
-                            onDismiss = onDismissUpdateBanner,
-                            modifier = Modifier.padding(bottom = 8.dp),
-                        )
-                    }
-                    state.updateSnapshot.activeNewFeatureBanner?.let { featureBanner ->
-                        NewFeatureHighlightBanner(
-                            item = featureBanner,
-                            language = state.preferences.appLanguage,
-                            onDismiss = onDismissUpdateBanner,
-                            modifier = Modifier.padding(bottom = 8.dp),
-                        )
-                    }
                     AnimatedVisibility(
                         visible = state.routineExecutionProgress != null,
                         enter = fadeIn(),
@@ -372,20 +351,6 @@ fun HudScreen(
                         unlockRemainingLabel = state.biometricUnlockRemainingLabel,
                         onSecurityChipTapped = onSecurityBadgeTapped,
                     )
-                    state.updateSnapshot.activeSecurityBanner?.let { secBanner ->
-                        ImportantSecurityBanner(
-                            item = secBanner,
-                            onUpdateNow = onUpdateNowClicked,
-                            onDismiss = onDismissUpdateBanner,
-                        )
-                    }
-                    state.updateSnapshot.activeNewFeatureBanner?.let { featureBanner ->
-                        NewFeatureHighlightBanner(
-                            item = featureBanner,
-                            language = state.preferences.appLanguage,
-                            onDismiss = onDismissUpdateBanner,
-                        )
-                    }
                 }
 
                 if (hasConversationContent) {
