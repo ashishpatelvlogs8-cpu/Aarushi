@@ -90,6 +90,7 @@ import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
+import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flatMapLatest
@@ -257,186 +258,218 @@ class ArushiViewModel(application: Application) : AndroidViewModel(application) 
         .flatMapLatest { criteria -> localRepository.queryHistory(criteria) }
 
     init {
-        WakeWordServiceCoordinator.setUiObserverActive(true)
+        runCatching { WakeWordServiceCoordinator.setUiObserverActive(true) }
         viewModelScope.launch {
-            val initialPrefs = preferencesRepository.preferences.first()
-            val initialLang = initialPrefs.appLanguage
-            _creativeUiState.update { current ->
-                current.copy(
-                    contentLanguage = initialLang,
-                    activeEntry = CreativeEntertainmentCatalog.pickNextEntry(
-                        kind = current.selectedKind,
-                        category = current.selectedCategory,
-                        language = initialLang,
-                        currentEntryId = null,
-                    ),
-                )
-            }
-            localRepository.ensureDefaultShortcutsSeeded(initialLang)
-            val appFlags = getApplication<Application>().getSharedPreferences("arushi_app_flags", Context.MODE_PRIVATE)
-            if (!appFlags.getBoolean("ai_app_shortcuts_v1_seeded", false)) {
-                localRepository.ensureAiAppShortcutsSeeded()
-                appFlags.edit().putBoolean("ai_app_shortcuts_v1_seeded", true).apply()
-            }
-            localRepository.ensureDefaultRoutinesSeeded(initialLang)
-            localRepository.ensureDefaultRemindersSeeded(initialLang)
-            localRepository.getAllRemindersOnce().forEach { reminder ->
-                if (reminder.isReminderEnabled) {
-                    DailyReminderScheduler.schedule(getApplication(), reminder)
+            try {
+                val initialPrefs = preferencesRepository.preferences.first()
+                val initialLang = initialPrefs.appLanguage
+                _creativeUiState.update { current ->
+                    current.copy(
+                        contentLanguage = initialLang,
+                        activeEntry = CreativeEntertainmentCatalog.pickNextEntry(
+                            kind = current.selectedKind,
+                            category = current.selectedCategory,
+                            language = initialLang,
+                            currentEntryId = null,
+                        ),
+                    )
                 }
+                localRepository.ensureDefaultShortcutsSeeded(initialLang)
+                val appFlags = getApplication<Application>().getSharedPreferences("arushi_app_flags", Context.MODE_PRIVATE)
+                if (!appFlags.getBoolean("ai_app_shortcuts_v1_seeded", false)) {
+                    localRepository.ensureAiAppShortcutsSeeded()
+                    appFlags.edit().putBoolean("ai_app_shortcuts_v1_seeded", true).apply()
+                }
+                localRepository.ensureDefaultRoutinesSeeded(initialLang)
+                localRepository.ensureDefaultRemindersSeeded(initialLang)
+                localRepository.getAllRemindersOnce().forEach { reminder ->
+                    if (reminder.isReminderEnabled) {
+                        runCatching { DailyReminderScheduler.schedule(getApplication(), reminder) }
+                    }
+                }
+                runCatching {
+                    WakeWordServiceCoordinator.probeOfflineSpeechSupport(
+                        getApplication(),
+                        initialLang.recognitionTag,
+                    )
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.e(TAG, "Startup seeding failed safely", e)
             }
-            WakeWordServiceCoordinator.probeOfflineSpeechSupport(
-                getApplication(),
-                initialLang.recognitionTag,
-            )
         }
         viewModelScope.launch {
-            preferencesRepository.preferences.collect { prefs ->
-                latestSpeechRate = prefs.speechRate
-                latestVoicePitch = prefs.voicePitch
-                latestVoiceVolume = prefs.voiceVolume
-                voiceEngine.setAppLanguage(prefs.appLanguage)
-                voiceEngine.setHandsFreeMode(prefs.handsFreeMode)
-                voiceEngine.setBeepSoundEnabled(prefs.effectiveBeepSoundEnabled)
-                voiceEngine.setContinuousConversationMode(prefs.effectiveContinuousConversation)
-                voiceEngine.setPreferFemaleVoice(prefs.effectivePreferFemaleVoice)
-                voiceEngine.setPreferredVoice(
-                    if (prefs.isNewFemaleAssistant) null else prefs.preferredVoiceName
-                )
-                voiceEngine.setSynthesisParams(prefs.speechRate, prefs.voicePitch, prefs.voiceVolume)
-                com.example.voice.WakeWordKeepAliveStore.saveConfig(
-                    context = getApplication(),
-                    enabled = prefs.wakeWordEnabled,
-                    wakePhrase = prefs.wakeWordPhrase,
-                    languageTag = prefs.appLanguage.recognitionTag,
-                    offlineMode = prefs.wakeWordOfflineMode,
-                    autoSpeak = prefs.effectiveAutoSpeak,
-                    incomingCallAnnouncementEnabled = prefs.incomingCallAnnouncementEnabled,
-                    callAnnouncementTiming = prefs.callAnnouncementTiming,
-                    appLaunchAnnouncementEnabled = prefs.appLaunchAnnouncementEnabled,
-                    preferFemaleVoice = prefs.effectivePreferFemaleVoice,
-                    voiceVolume = prefs.voiceVolume,
-                    speechRate = prefs.speechRate,
-                    voicePitch = prefs.voicePitch,
-                    preferredVoiceName = if (prefs.isNewFemaleAssistant) null else prefs.preferredVoiceName,
-                    clearPreferredVoiceName = prefs.isNewFemaleAssistant || prefs.preferredVoiceName == null,
-                    continuousConversationMode = prefs.effectiveContinuousConversation,
-                    beepSoundEnabled = prefs.effectiveBeepSoundEnabled,
-                    shayariModeEnabled = prefs.shayariModeEnabled,
-                    storyModeEnabled = prefs.storyModeEnabled,
-                    jokeModeEnabled = prefs.jokeModeEnabled,
-                    voiceAssistantMode = prefs.voiceAssistantMode,
-                )
-                WakeWordServiceCoordinator.updateWakeConfig(
-                    context = getApplication(),
-                    wakePhrase = prefs.wakeWordPhrase,
-                    languageTag = prefs.appLanguage.recognitionTag,
-                    offlineMode = prefs.wakeWordOfflineMode,
-                )
-                com.example.widget.ArushiWidgetUpdater.requestUpdate(getApplication())
+            try {
+                preferencesRepository.preferences.collect { prefs ->
+                    latestSpeechRate = prefs.speechRate
+                    latestVoicePitch = prefs.voicePitch
+                    latestVoiceVolume = prefs.voiceVolume
+                    runCatching {
+                        voiceEngine.setAppLanguage(prefs.appLanguage)
+                        voiceEngine.setHandsFreeMode(prefs.handsFreeMode)
+                        voiceEngine.setBeepSoundEnabled(prefs.effectiveBeepSoundEnabled)
+                        voiceEngine.setContinuousConversationMode(prefs.effectiveContinuousConversation)
+                        voiceEngine.setPreferFemaleVoice(prefs.effectivePreferFemaleVoice)
+                        voiceEngine.setPreferredVoice(
+                            if (prefs.isNewFemaleAssistant) null else prefs.preferredVoiceName
+                        )
+                        voiceEngine.setSynthesisParams(prefs.speechRate, prefs.voicePitch, prefs.voiceVolume)
+                    }
+                    runCatching {
+                        com.example.voice.WakeWordKeepAliveStore.saveConfig(
+                            context = getApplication(),
+                            enabled = prefs.wakeWordEnabled,
+                            wakePhrase = prefs.wakeWordPhrase,
+                            languageTag = prefs.appLanguage.recognitionTag,
+                            offlineMode = prefs.wakeWordOfflineMode,
+                            autoSpeak = prefs.effectiveAutoSpeak,
+                            incomingCallAnnouncementEnabled = prefs.incomingCallAnnouncementEnabled,
+                            callAnnouncementTiming = prefs.callAnnouncementTiming,
+                            appLaunchAnnouncementEnabled = prefs.appLaunchAnnouncementEnabled,
+                            preferFemaleVoice = prefs.effectivePreferFemaleVoice,
+                            voiceVolume = prefs.voiceVolume,
+                            speechRate = prefs.speechRate,
+                            voicePitch = prefs.voicePitch,
+                            preferredVoiceName = if (prefs.isNewFemaleAssistant) null else prefs.preferredVoiceName,
+                            clearPreferredVoiceName = prefs.isNewFemaleAssistant || prefs.preferredVoiceName == null,
+                            continuousConversationMode = prefs.effectiveContinuousConversation,
+                            beepSoundEnabled = prefs.effectiveBeepSoundEnabled,
+                            shayariModeEnabled = prefs.shayariModeEnabled,
+                            storyModeEnabled = prefs.storyModeEnabled,
+                            jokeModeEnabled = prefs.jokeModeEnabled,
+                            voiceAssistantMode = prefs.voiceAssistantMode,
+                        )
+                    }
+                    runCatching {
+                        WakeWordServiceCoordinator.updateWakeConfig(
+                            context = getApplication(),
+                            wakePhrase = prefs.wakeWordPhrase,
+                            languageTag = prefs.appLanguage.recognitionTag,
+                            offlineMode = prefs.wakeWordOfflineMode,
+                        )
+                    }
+                    runCatching { com.example.widget.ArushiWidgetUpdater.requestUpdate(getApplication()) }
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.e(TAG, "Preferences collector failed safely", e)
             }
         }
 
         viewModelScope.launch {
-            combine(
-                preferencesRepository.preferences,
-                voiceEngine.state,
-                isProcessing,
-                isInForegroundFlow,
-                hasMicPermissionFlow,
-                enrollUiStateFlow,
-                verifyUiStateFlow,
-                WakeWordServiceCoordinator.serviceState.map { it.isMutedByUser }.distinctUntilChanged(),
-            ) { values ->
-                val prefs = values[0] as VoicePreferences
-                val voice = values[1] as VoiceEngineState
-                val processing = values[2] as Boolean
-                val inForeground = values[3] as Boolean
-                val hasMic = values[4] as Boolean
-                val enrollState = values[5] as BiometricEnrollmentUiState
-                val verifyState = values[6] as BiometricVerificationUiState
-                val isMuted = values[7] as Boolean
-                val isBiometricMicBusy = enrollState.isCapturing ||
-                    verifyState.stage == BiometricCaptureStage.CAPTURING
+            try {
+                combine(
+                    preferencesRepository.preferences,
+                    voiceEngine.state,
+                    isProcessing,
+                    isInForegroundFlow,
+                    hasMicPermissionFlow,
+                    enrollUiStateFlow,
+                    verifyUiStateFlow,
+                    WakeWordServiceCoordinator.serviceState.map { it.isMutedByUser }.distinctUntilChanged(),
+                ) { values ->
+                    val prefs = values[0] as VoicePreferences
+                    val voice = values[1] as VoiceEngineState
+                    val processing = values[2] as Boolean
+                    val inForeground = values[3] as Boolean
+                    val hasMic = values[4] as Boolean
+                    val enrollState = values[5] as BiometricEnrollmentUiState
+                    val verifyState = values[6] as BiometricVerificationUiState
+                    val isMuted = values[7] as Boolean
+                    val isBiometricMicBusy = enrollState.isCapturing ||
+                        verifyState.stage == BiometricCaptureStage.CAPTURING
 
-                val app = getApplication<Application>()
-                val serviceRunning = WakeWordServiceCoordinator.serviceState.value.isServiceRunning
-                if (prefs.wakeWordEnabled && hasMic) {
-                    if (!serviceRunning) {
-                        if (inForeground) {
-                            WakeWordServiceCoordinator.start(
-                                context = app,
-                                wakePhrase = prefs.wakeWordPhrase,
-                                languageTag = prefs.appLanguage.recognitionTag,
-                                offlineMode = prefs.wakeWordOfflineMode,
-                            )
-                        }
-                    } else if (isMuted) {
-                        WakeWordServiceCoordinator.setMuted(app, true)
-                    } else if (!inForeground) {
-                        if (isBiometricMicBusy) {
+                    val app = getApplication<Application>()
+                    val serviceRunning = WakeWordServiceCoordinator.serviceState.value.isServiceRunning
+                    if (prefs.wakeWordEnabled && hasMic) {
+                        if (!serviceRunning) {
+                            if (inForeground) {
+                                WakeWordServiceCoordinator.start(
+                                    context = app,
+                                    wakePhrase = prefs.wakeWordPhrase,
+                                    languageTag = prefs.appLanguage.recognitionTag,
+                                    offlineMode = prefs.wakeWordOfflineMode,
+                                )
+                            }
+                        } else if (isMuted) {
+                            WakeWordServiceCoordinator.setMuted(app, true)
+                        } else if (!inForeground) {
+                            if (isBiometricMicBusy) {
+                                WakeWordServiceCoordinator.pauseForAppCapture(app)
+                            } else {
+                                WakeWordServiceCoordinator.resumeAfterAppCapture(app)
+                            }
+                        } else if (voice.isListening || voice.isSpeaking || processing || isBiometricMicBusy ||
+                            voice.isFollowUpPending || voice.isFollowUpWindowActive
+                        ) {
                             WakeWordServiceCoordinator.pauseForAppCapture(app)
                         } else {
                             WakeWordServiceCoordinator.resumeAfterAppCapture(app)
                         }
-                    } else if (voice.isListening || voice.isSpeaking || processing || isBiometricMicBusy ||
-                        voice.isFollowUpPending || voice.isFollowUpWindowActive
-                    ) {
-                        WakeWordServiceCoordinator.pauseForAppCapture(app)
-                    } else {
-                        WakeWordServiceCoordinator.resumeAfterAppCapture(app)
+                    } else if (serviceRunning) {
+                        WakeWordServiceCoordinator.stop(app)
                     }
-                } else if (serviceRunning) {
-                    WakeWordServiceCoordinator.stop(app)
-                }
-            }.collect { }
+                }.collect { }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.e(TAG, "Wake-word coordinator failed safely", e)
+            }
         }
 
         viewModelScope.launch {
-            WakeWordServiceCoordinator.events.collect { event ->
-                val app = getApplication<Application>()
-                when (event) {
-                    is WakeWordEvent.WakeOnly -> {
-                        val prefs = preferencesRepository.preferences.first()
-                        if (isInForegroundFlow.value) {
-                            if (prefs.effectiveAutoSpeak) {
-                                val greeting = VoiceAnnouncementFormatter.formatConversationWakeGreeting(
-                                    prefs.appLanguage,
-                                )
-                                voiceEngine.speakWakePromptAndListen(
-                                    promptText = greeting,
-                                    rate = prefs.speechRate,
-                                    pitch = prefs.voicePitch,
-                                    volume = prefs.voiceVolume,
-                                    openConversationSession = true,
-                                )
+            try {
+                WakeWordServiceCoordinator.events.collect { event ->
+                    val app = getApplication<Application>()
+                    when (event) {
+                        is WakeWordEvent.WakeOnly -> {
+                            val prefs = preferencesRepository.preferences.first()
+                            if (isInForegroundFlow.value) {
+                                if (prefs.effectiveAutoSpeak) {
+                                    val greeting = VoiceAnnouncementFormatter.formatConversationWakeGreeting(
+                                        prefs.appLanguage,
+                                    )
+                                    voiceEngine.speakWakePromptAndListen(
+                                        promptText = greeting,
+                                        rate = prefs.speechRate,
+                                        pitch = prefs.voicePitch,
+                                        volume = prefs.voiceVolume,
+                                        openConversationSession = true,
+                                    )
+                                } else {
+                                    voiceEngine.startListening(openConversationSession = true)
+                                }
                             } else {
-                                voiceEngine.startListening(openConversationSession = true)
-                            }
-                        } else {
-                            if (prefs.effectiveAutoSpeak) {
-                                val wakeReply = VoiceAnnouncementFormatter.formatConversationWakeGreeting(
-                                    prefs.appLanguage,
-                                )
-                                voiceEngine.speak(
-                                    rawText = wakeReply,
-                                    rate = prefs.speechRate,
-                                    pitch = prefs.voicePitch,
-                                )
-                            } else {
-                                WakeWordServiceCoordinator.resumeAfterAppCapture(app)
+                                if (prefs.effectiveAutoSpeak) {
+                                    val wakeReply = VoiceAnnouncementFormatter.formatConversationWakeGreeting(
+                                        prefs.appLanguage,
+                                    )
+                                    voiceEngine.speak(
+                                        rawText = wakeReply,
+                                        rate = prefs.speechRate,
+                                        pitch = prefs.voicePitch,
+                                    )
+                                } else {
+                                    WakeWordServiceCoordinator.resumeAfterAppCapture(app)
+                                }
                             }
                         }
-                    }
 
-                    is WakeWordEvent.WakeWithCommand -> {
-                        submitCommand(event.command, isVoiceInput = true)
-                    }
+                        is WakeWordEvent.WakeWithCommand -> {
+                            submitCommand(event.command, isVoiceInput = true)
+                        }
 
-                    WakeWordEvent.StoppedFromNotification -> {
-                        preferencesRepository.setWakeWordEnabled(false)
+                        WakeWordEvent.StoppedFromNotification -> {
+                            preferencesRepository.setWakeWordEnabled(false)
+                        }
                     }
                 }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.e(TAG, "Wake-word events collector failed safely", e)
             }
         }
     }
@@ -538,11 +571,20 @@ class ArushiViewModel(application: Application) : AndroidViewModel(application) 
             isDeviceAdminActive = guardSnapshot.isDeviceAdminActive,
             isMicMuted = wakeWord.isMutedByUser,
         )
+    }.catch { err ->
+        if (err is CancellationException) throw err
+        Log.e(TAG, "uiState flow error caught safely", err)
+        emit(
+            ArushiHudUiState(
+                telemetry = telemetryFlow.value,
+                aiErrorMessage = err.localizedMessage,
+            ),
+        )
     }.stateIn(
         scope = viewModelScope,
         started = SharingStarted.WhileSubscribed(5_000),
         initialValue = ArushiHudUiState(
-            telemetry = commandEngine.readTelemetry(),
+            telemetry = telemetryFlow.value,
         ),
     )
 

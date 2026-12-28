@@ -169,6 +169,8 @@ abstract class ArushiDatabase : RoomDatabase() {
                         MIGRATION_6_7,
                         MIGRATION_7_8,
                     )
+                    .fallbackToDestructiveMigrationOnDowngrade(dropAllTables = true)
+                    .fallbackToDestructiveMigration(dropAllTables = true)
                     .build()
                     .also { INSTANCE = it }
             }

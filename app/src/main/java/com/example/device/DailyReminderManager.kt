@@ -192,17 +192,19 @@ object DailyReminderScheduler {
 
     fun ensureChannel(context: Context) {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return
-        val manager = context.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager ?: return
-        if (manager.getNotificationChannel(CHANNEL_ID) != null) return
-        val channel = NotificationChannel(
-            CHANNEL_ID,
-            context.getString(R.string.daily_plan_notif_channel_name),
-            NotificationManager.IMPORTANCE_HIGH,
-        ).apply {
-            description = context.getString(R.string.daily_plan_notif_channel_desc)
-            enableVibration(true)
+        runCatching {
+            val manager = context.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager ?: return
+            if (manager.getNotificationChannel(CHANNEL_ID) != null) return
+            val channel = NotificationChannel(
+                CHANNEL_ID,
+                context.getString(R.string.daily_plan_notif_channel_name),
+                NotificationManager.IMPORTANCE_HIGH,
+            ).apply {
+                description = context.getString(R.string.daily_plan_notif_channel_desc)
+                enableVibration(true)
+            }
+            manager.createNotificationChannel(channel)
         }
-        manager.createNotificationChannel(channel)
     }
 
     fun schedule(context: Context, reminder: DailyReminderEntity) {
@@ -211,11 +213,11 @@ object DailyReminderScheduler {
             cancel(context, reminder.id)
             return
         }
-        val alarmManager = context.getSystemService(Context.ALARM_SERVICE) as? AlarmManager ?: return
-        ensureChannel(context)
-        val pendingIntent = buildPendingIntent(context, reminder)
-        val triggerAtMs = DailyPlanTimeFormatter.nextTriggerMillis(reminder.timeHour, reminder.timeMinute)
         runCatching {
+            val alarmManager = context.getSystemService(Context.ALARM_SERVICE) as? AlarmManager ?: return
+            ensureChannel(context)
+            val pendingIntent = buildPendingIntent(context, reminder)
+            val triggerAtMs = DailyPlanTimeFormatter.nextTriggerMillis(reminder.timeHour, reminder.timeMinute)
             alarmManager.setAndAllowWhileIdle(
                 AlarmManager.RTC_WAKEUP,
                 triggerAtMs,

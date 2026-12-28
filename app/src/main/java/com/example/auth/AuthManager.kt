@@ -18,7 +18,9 @@ import com.google.android.libraries.identity.googleid.GoogleIdTokenCredential
 import com.google.android.libraries.identity.googleid.GoogleIdTokenCredential.Companion.TYPE_GOOGLE_ID_TOKEN_CREDENTIAL
 import com.google.android.libraries.identity.googleid.GoogleIdTokenParsingException
 import com.google.firebase.Firebase
+import com.google.firebase.FirebaseApp
 import com.google.firebase.FirebaseNetworkException
+import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.auth.FirebaseAuthException
 import com.google.firebase.auth.FirebaseAuthInvalidCredentialsException
 import com.google.firebase.auth.FirebaseAuthInvalidUserException
@@ -64,6 +66,27 @@ sealed interface SessionVerificationResult {
     data class Valid(val user: FirebaseUser) : SessionVerificationResult
     data class OfflineCached(val user: FirebaseUser) : SessionVerificationResult
     data class Invalidated(val reason: String) : SessionVerificationResult
+}
+
+/**
+ * Safely returns FirebaseAuth when FirebaseApp is initialized, or null if this build
+ * is missing Firebase configuration (e.g., google-services.json omitted in CI).
+ */
+fun getFirebaseAuthOrNull(context: Context? = null): FirebaseAuth? {
+    return runCatching {
+        if (context != null) {
+            val appContext = context.applicationContext ?: context
+            if (FirebaseApp.getApps(appContext).isEmpty()) {
+                FirebaseApp.initializeApp(appContext)
+            }
+            if (FirebaseApp.getApps(appContext).isEmpty()) {
+                return@runCatching null
+            }
+        }
+        Firebase.auth
+    }.onFailure { err ->
+        Log.w(AUTH_TAG, "FirebaseAuth unavailable: ${err.javaClass.simpleName}: ${err.message}")
+    }.getOrNull()
 }
 
 /**
@@ -316,15 +339,20 @@ fun classifyAuthFailure(
  */
 suspend fun verifyPersistedSession(
     isHindi: Boolean,
+    context: Context? = null,
 ): SessionVerificationResult {
-    val user = Firebase.auth.currentUser
+    val auth = getFirebaseAuthOrNull(context)
+        ?: return SessionVerificationResult.Invalidated(
+            if (isHindi) "Firebase कॉन्फ़िगरेशन उपलब्ध नहीं है।" else "Firebase configuration is unavailable.",
+        )
+    val user = auth.currentUser
         ?: return SessionVerificationResult.Invalidated(
             if (isHindi) "कोई सक्रिय लॉगिन सत्र नहीं मिला।" else "No active sign-in session found.",
         )
 
     return try {
         user.reload().await()
-        val refreshed = Firebase.auth.currentUser
+        val refreshed = auth.currentUser
         if (refreshed != null && refreshed.uid.isNotBlank()) {
             Log.d(AUTH_TAG, "Persisted Firebase session verified for uid=${refreshed.uid}")
             SessionVerificationResult.Valid(refreshed)
@@ -342,7 +370,7 @@ suspend fun verifyPersistedSession(
     } catch (e: FirebaseAuthInvalidUserException) {
         Log.w(AUTH_TAG, "Persisted user invalidated (${e.errorCode}); signing out", e)
         withContext(NonCancellable) {
-            Firebase.auth.signOut()
+            runCatching { auth.signOut() }
         }
         SessionVerificationResult.Invalidated(
             if (isHindi) "यह अकाउंट निष्क्रिय या हटा दिया गया है। कृपया किसी अन्य Google अकाउंट से साइन इन करें।"
@@ -352,7 +380,7 @@ suspend fun verifyPersistedSession(
         if (e.errorCode in setOf("ERROR_USER_DISABLED", "ERROR_USER_NOT_FOUND", "ERROR_USER_TOKEN_EXPIRED")) {
             Log.w(AUTH_TAG, "Persisted Firebase session expired (${e.errorCode}); signing out", e)
             withContext(NonCancellable) {
-                Firebase.auth.signOut()
+                runCatching { auth.signOut() }
             }
             SessionVerificationResult.Invalidated(
                 if (isHindi) "आपका लॉगिन सत्र समाप्त हो गया है। कृपया दोबारा Google से लॉगिन करें।"
@@ -425,14 +453,24 @@ fun resolveValidatedWebClientId(
 fun attemptAutoSignIn(
     activity: Activity?,
     context: Context,
-    credentialManager: CredentialManager,
+    credentialManager: CredentialManager?,
     onAuthSuccess: (FirebaseUser) -> Unit,
     onUnauthenticated: () -> Unit,
     scope: CoroutineScope,
 ) {
-    val existing = Firebase.auth.currentUser
+    val auth = getFirebaseAuthOrNull(context) ?: run {
+        Log.w(AUTH_TAG, "attemptAutoSignIn skipped: FirebaseAuth unavailable")
+        onUnauthenticated()
+        return
+    }
+    val existing = auth.currentUser
     if (existing != null && existing.uid.isNotBlank()) {
         onAuthSuccess(existing)
+        return
+    }
+    if (credentialManager == null) {
+        Log.w(AUTH_TAG, "attemptAutoSignIn skipped: CredentialManager unavailable")
+        onUnauthenticated()
         return
     }
     val hostActivity = activity ?: context.findActivity() ?: run {
@@ -463,7 +501,7 @@ fun attemptAutoSignIn(
                     onUnauthenticated()
                     return@launch
                 }
-                val result = Firebase.auth.signInWithCredential(
+                val result = auth.signInWithCredential(
                     GoogleAuthProvider.getCredential(token, null),
                 ).await()
                 val signedInUser = result.user
@@ -493,13 +531,43 @@ fun attemptAutoSignIn(
 fun onGoogleSignInClicked(
     activity: Activity?,
     context: Context,
-    credentialManager: CredentialManager,
+    credentialManager: CredentialManager?,
     isHindi: Boolean,
     onAuthSuccess: (FirebaseUser) -> Unit,
     onAuthError: (AuthFailure) -> Unit,
     scope: CoroutineScope,
     onAuthCancelled: (AuthFailure) -> Unit = {},
 ) {
+    val auth = getFirebaseAuthOrNull(context) ?: run {
+        onAuthError(
+            AuthFailure(
+                kind = AuthFailureKind.PROVIDER_CONFIGURATION,
+                message = if (isHindi) {
+                    "Firebase कॉन्फ़िगरेशन नहीं मिला। कृपया सही google-services.json के साथ नया APK बनाएं।"
+                } else {
+                    "Firebase configuration is missing in this build. Please rebuild with google-services.json."
+                },
+                technicalDetail = "FirebaseApp not initialized",
+            ),
+        )
+        return
+    }
+
+    if (credentialManager == null) {
+        onAuthError(
+            AuthFailure(
+                kind = AuthFailureKind.UNSUPPORTED,
+                message = if (isHindi) {
+                    "इस फोन पर Google Sign-In सेवा (Credential Manager) उपलब्ध नहीं है। Google Play Services अपडेट करें।"
+                } else {
+                    "Google Credential Manager is unavailable on this device. Please update Google Play Services."
+                },
+                technicalDetail = "CredentialManager null",
+            ),
+        )
+        return
+    }
+
     val hostActivity = activity ?: context.findActivity() ?: run {
         Log.e(AUTH_TAG, "Google Sign-In aborted: host Activity is null (ctx=${context.javaClass.name})")
         onAuthError(
@@ -560,7 +628,7 @@ fun onGoogleSignInClicked(
                     return@launch
                 }
 
-                val authResult = Firebase.auth.signInWithCredential(
+                val authResult = auth.signInWithCredential(
                     GoogleAuthProvider.getCredential(idToken, null),
                 ).await()
                 val signedInUser = authResult.user
@@ -616,18 +684,18 @@ fun onGoogleSignInClicked(
 }
 
 fun performSignOut(
-    credentialManager: CredentialManager,
+    credentialManager: CredentialManager?,
     scope: CoroutineScope,
     onSignOutComplete: () -> Unit = {},
 ) {
     scope.launch {
         withContext(NonCancellable) {
             try {
-                credentialManager.clearCredentialState(ClearCredentialStateRequest())
+                credentialManager?.clearCredentialState(ClearCredentialStateRequest())
             } catch (e: Exception) {
                 Log.w(AUTH_TAG, "Failed to clear credential state: ${e.message}")
             } finally {
-                Firebase.auth.signOut()
+                runCatching { getFirebaseAuthOrNull()?.signOut() }
                 Log.i(AUTH_TAG, "User signed out cleanly from Firebase Auth.")
                 onSignOutComplete()
             }

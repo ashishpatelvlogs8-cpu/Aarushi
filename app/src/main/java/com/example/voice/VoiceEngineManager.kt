@@ -188,113 +188,128 @@ class VoiceEngineManager(
     }
 
     private fun isDeviceOffline(): Boolean {
-        val cm = appContext.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
-            ?: return true
-        val active = cm.activeNetwork ?: return true
-        val caps = cm.getNetworkCapabilities(active) ?: return true
-        return !caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
+        return runCatching {
+            val cm = appContext.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
+                ?: return@runCatching true
+            val active = cm.activeNetwork ?: return@runCatching true
+            val caps = cm.getNetworkCapabilities(active) ?: return@runCatching true
+            !caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
+        }.getOrDefault(true)
     }
 
     private fun isAnyRecognitionAvailable(): Boolean {
-        return SpeechRecognizer.isRecognitionAvailable(appContext) || checkOnDeviceRecognition()
+        val standard = runCatching { SpeechRecognizer.isRecognitionAvailable(appContext) }.getOrDefault(false)
+        return standard || checkOnDeviceRecognition()
     }
 
     private fun initTts() {
-        textToSpeech = TextToSpeech(appContext) { status ->
-            if (status == TextToSpeech.SUCCESS) {
-                val engine = textToSpeech ?: return@TextToSpeech
-                val attributes = AudioAttributes.Builder()
-                    .setUsage(AudioAttributes.USAGE_ASSISTANT)
-                    .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
-                    .build()
-                engine.setAudioAttributes(attributes)
+        runCatching {
+            textToSpeech = TextToSpeech(appContext) { status ->
+                if (status == TextToSpeech.SUCCESS) {
+                    runCatching {
+                        val engine = textToSpeech ?: return@runCatching
+                        val attributes = AudioAttributes.Builder()
+                            .setUsage(AudioAttributes.USAGE_ASSISTANT)
+                            .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
+                            .build()
+                        runCatching { engine.setAudioAttributes(attributes) }
 
-                val targetLocale = Locale.forLanguageTag(appLanguage.recognitionTag)
-                val localeResult = engine.setLanguage(targetLocale)
-                if (localeResult == TextToSpeech.LANG_MISSING_DATA ||
-                    localeResult == TextToSpeech.LANG_NOT_SUPPORTED
-                ) {
-                    val defaultResult = engine.setLanguage(Locale.getDefault())
-                    if (defaultResult == TextToSpeech.LANG_MISSING_DATA ||
-                        defaultResult == TextToSpeech.LANG_NOT_SUPPORTED
-                    ) {
-                        engine.setLanguage(Locale.US)
+                        val targetLocale = Locale.forLanguageTag(appLanguage.recognitionTag)
+                        val localeResult = runCatching { engine.setLanguage(targetLocale) }
+                            .getOrDefault(TextToSpeech.LANG_NOT_SUPPORTED)
+                        if (localeResult == TextToSpeech.LANG_MISSING_DATA ||
+                            localeResult == TextToSpeech.LANG_NOT_SUPPORTED
+                        ) {
+                            val defaultResult = runCatching { engine.setLanguage(Locale.getDefault()) }
+                                .getOrDefault(TextToSpeech.LANG_NOT_SUPPORTED)
+                            if (defaultResult == TextToSpeech.LANG_MISSING_DATA ||
+                                defaultResult == TextToSpeech.LANG_NOT_SUPPORTED
+                            ) {
+                                runCatching { engine.setLanguage(Locale.US) }
+                            }
+                        }
+
+                        val discoveredVoices = discoverVoices(engine)
+                        applyPreferredVoiceInternal(engine, preferredVoiceName)
+
+                        engine.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
+                            override fun onStart(utteranceId: String?) {
+                                mainHandler.removeCallbacks(pendingRearmRunnable)
+                                mainHandler.removeCallbacks(speakingPulseDecayRunnable)
+                                _state.update { it.copy(isSpeaking = true, speakingEnergy = 0.74f) }
+                                mainHandler.postDelayed(speakingPulseDecayRunnable, 180L)
+                            }
+
+                            override fun onRangeStart(utteranceId: String?, start: Int, end: Int, frame: Int) {
+                                val wordSpan = (end - start).coerceIn(1, 14)
+                                val cadence = ((start + frame) % 3) * 0.08f
+                                val energy = (0.48f + (wordSpan / 14f) * 0.36f + cadence).coerceIn(0.48f, 1.0f)
+                                mainHandler.removeCallbacks(speakingPulseDecayRunnable)
+                                _state.update { it.copy(speakingEnergy = energy) }
+                                mainHandler.postDelayed(speakingPulseDecayRunnable, 175L)
+                            }
+
+                            override fun onDone(utteranceId: String?) {
+                                val waiter = pendingUtteranceWaiter
+                                if (waiter != null && (utteranceId == null || utteranceId == waiter.first) && !waiter.second.isCompleted) {
+                                    waiter.second.complete(Unit)
+                                    pendingUtteranceWaiter = null
+                                }
+                                if (utteranceId == null || utteranceId == activeFinalUtteranceId) {
+                                    activeFinalUtteranceId = null
+                                    mainHandler.removeCallbacks(speakingPulseDecayRunnable)
+                                    abandonAssistantAudioFocus()
+                                    _state.update { it.copy(isSpeaking = false, speakingEnergy = 0f, activeSpeakingText = null) }
+                                    scheduleRearmIfReady(delayMs = ContinuousConversationPolicy.FOLLOWUP_REARM_DELAY_MS)
+                                }
+                            }
+
+                            @Deprecated("Deprecated in Java")
+                            override fun onError(utteranceId: String?) {
+                                val waiter = pendingUtteranceWaiter
+                                if (waiter != null && !waiter.second.isCompleted) {
+                                    waiter.second.complete(Unit)
+                                    pendingUtteranceWaiter = null
+                                }
+                                activeFinalUtteranceId = null
+                                mainHandler.removeCallbacks(speakingPulseDecayRunnable)
+                                abandonAssistantAudioFocus()
+                                _state.update { it.copy(isSpeaking = false, speakingEnergy = 0f, activeSpeakingText = null) }
+                                scheduleRearmIfReady(delayMs = 450L)
+                            }
+
+                            override fun onError(utteranceId: String?, errorCode: Int) {
+                                val waiter = pendingUtteranceWaiter
+                                if (waiter != null && !waiter.second.isCompleted) {
+                                    waiter.second.complete(Unit)
+                                    pendingUtteranceWaiter = null
+                                }
+                                activeFinalUtteranceId = null
+                                mainHandler.removeCallbacks(speakingPulseDecayRunnable)
+                                abandonAssistantAudioFocus()
+                                _state.update { it.copy(isSpeaking = false, speakingEnergy = 0f, activeSpeakingText = null) }
+                                scheduleRearmIfReady(delayMs = 450L)
+                            }
+                        })
+
+                        val activeVoice = runCatching { engine.voice?.name }.getOrNull()
+                        _state.update {
+                            it.copy(
+                                ttsReady = true,
+                                availableVoices = discoveredVoices,
+                                activeVoiceName = activeVoice,
+                            )
+                        }
+                    }.onFailure {
+                        _state.update { it.copy(ttsReady = false) }
                     }
+                } else {
+                    _state.update { it.copy(ttsReady = false) }
                 }
-
-                val discoveredVoices = discoverVoices(engine)
-                applyPreferredVoiceInternal(engine, preferredVoiceName)
-
-                engine.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
-                    override fun onStart(utteranceId: String?) {
-                        mainHandler.removeCallbacks(pendingRearmRunnable)
-                        mainHandler.removeCallbacks(speakingPulseDecayRunnable)
-                        _state.update { it.copy(isSpeaking = true, speakingEnergy = 0.74f) }
-                        mainHandler.postDelayed(speakingPulseDecayRunnable, 180L)
-                    }
-
-                    override fun onRangeStart(utteranceId: String?, start: Int, end: Int, frame: Int) {
-                        val wordSpan = (end - start).coerceIn(1, 14)
-                        val cadence = ((start + frame) % 3) * 0.08f
-                        val energy = (0.48f + (wordSpan / 14f) * 0.36f + cadence).coerceIn(0.48f, 1.0f)
-                        mainHandler.removeCallbacks(speakingPulseDecayRunnable)
-                        _state.update { it.copy(speakingEnergy = energy) }
-                        mainHandler.postDelayed(speakingPulseDecayRunnable, 175L)
-                    }
-
-                    override fun onDone(utteranceId: String?) {
-                        val waiter = pendingUtteranceWaiter
-                        if (waiter != null && (utteranceId == null || utteranceId == waiter.first) && !waiter.second.isCompleted) {
-                            waiter.second.complete(Unit)
-                            pendingUtteranceWaiter = null
-                        }
-                        if (utteranceId == null || utteranceId == activeFinalUtteranceId) {
-                            activeFinalUtteranceId = null
-                            mainHandler.removeCallbacks(speakingPulseDecayRunnable)
-                            abandonAssistantAudioFocus()
-                            _state.update { it.copy(isSpeaking = false, speakingEnergy = 0f, activeSpeakingText = null) }
-                            scheduleRearmIfReady(delayMs = ContinuousConversationPolicy.FOLLOWUP_REARM_DELAY_MS)
-                        }
-                    }
-
-                    @Deprecated("Deprecated in Java")
-                    override fun onError(utteranceId: String?) {
-                        val waiter = pendingUtteranceWaiter
-                        if (waiter != null && !waiter.second.isCompleted) {
-                            waiter.second.complete(Unit)
-                            pendingUtteranceWaiter = null
-                        }
-                        activeFinalUtteranceId = null
-                        mainHandler.removeCallbacks(speakingPulseDecayRunnable)
-                        abandonAssistantAudioFocus()
-                        _state.update { it.copy(isSpeaking = false, speakingEnergy = 0f, activeSpeakingText = null) }
-                        scheduleRearmIfReady(delayMs = 450L)
-                    }
-
-                    override fun onError(utteranceId: String?, errorCode: Int) {
-                        val waiter = pendingUtteranceWaiter
-                        if (waiter != null && !waiter.second.isCompleted) {
-                            waiter.second.complete(Unit)
-                            pendingUtteranceWaiter = null
-                        }
-                        activeFinalUtteranceId = null
-                        mainHandler.removeCallbacks(speakingPulseDecayRunnable)
-                        abandonAssistantAudioFocus()
-                        _state.update { it.copy(isSpeaking = false, speakingEnergy = 0f, activeSpeakingText = null) }
-                        scheduleRearmIfReady(delayMs = 450L)
-                    }
-                })
-
-                _state.update {
-                    it.copy(
-                        ttsReady = true,
-                        availableVoices = discoveredVoices,
-                        activeVoiceName = engine.voice?.name,
-                    )
-                }
-            } else {
-                _state.update { it.copy(ttsReady = false) }
             }
+        }.onFailure {
+            textToSpeech = null
+            _state.update { it.copy(ttsReady = false) }
         }
     }
 

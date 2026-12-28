@@ -67,9 +67,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
-import com.google.firebase.Firebase
 import com.google.firebase.auth.FirebaseAuth
-import com.google.firebase.auth.auth
 import androidx.navigation.NavDestination.Companion.hierarchy
 import androidx.navigation.NavGraph.Companion.findStartDestination
 import androidx.navigation.compose.NavHost
@@ -80,6 +78,7 @@ import com.example.R
 import com.example.WidgetLaunchRequest
 import com.example.auth.SessionVerificationResult
 import com.example.auth.findActivity
+import com.example.auth.getFirebaseAuthOrNull
 import com.example.auth.verifyPersistedSession
 import com.example.data.preferences.AppLanguage
 import com.example.ui.components.OwnerLockdownOverlay
@@ -410,33 +409,52 @@ fun ArushiApp(
         Locale.forLanguageTag(uiState.preferences.appLanguage.recognitionTag)
     }
     val localizedContext = remember(context, baseConfiguration, targetLocale) {
-        val config = Configuration(baseConfiguration).apply {
-            setLocale(targetLocale)
-            setLayoutDirection(targetLocale)
-        }
-        context.createConfigurationContext(config)
+        runCatching {
+            val config = Configuration(baseConfiguration).apply {
+                setLocale(targetLocale)
+                setLayoutDirection(targetLocale)
+            }
+            context.createConfigurationContext(config)
+        }.getOrDefault(context)
     }
     val localizedConfiguration = localizedContext.resources.configuration
 
     val hostActivity = remember(context) { context.findActivity() }
     val appContextForAuth = context.applicationContext
     val isHindiUi = uiState.preferences.appLanguage == AppLanguage.HINDI
+    val firebaseAuth = remember(appContextForAuth) { getFirebaseAuthOrNull(appContextForAuth) }
 
-    var currentUser by remember { mutableStateOf(Firebase.auth.currentUser) }
+    var currentUser by remember(firebaseAuth) { mutableStateOf(firebaseAuth?.currentUser) }
     var showPreAuthPrivacy by remember { mutableStateOf(false) }
-    var authNoticeMessage by remember { mutableStateOf<String?>(null) }
+    var authNoticeMessage by remember(firebaseAuth, isHindiUi) {
+        mutableStateOf(
+            if (firebaseAuth == null) {
+                if (isHindiUi) {
+                    "Firebase कॉन्फ़िगरेशन नहीं मिला। Google Sign-In और Voice Rooms के लिए सही google-services.json के साथ नया APK बनाएं।"
+                } else {
+                    "Firebase configuration is missing in this build. Rebuild with google-services.json to enable Google Sign-In and Voice Rooms."
+                }
+            } else {
+                null
+            },
+        )
+    }
 
-    DisposableEffect(Unit) {
-        val listener = FirebaseAuth.AuthStateListener { auth ->
-            currentUser = auth.currentUser
+    DisposableEffect(firebaseAuth) {
+        if (firebaseAuth == null) {
+            onDispose { }
+        } else {
+            val listener = FirebaseAuth.AuthStateListener { auth ->
+                currentUser = auth.currentUser
+            }
+            runCatching { firebaseAuth.addAuthStateListener(listener) }
+            onDispose { runCatching { firebaseAuth.removeAuthStateListener(listener) } }
         }
-        Firebase.auth.addAuthStateListener(listener)
-        onDispose { Firebase.auth.removeAuthStateListener(listener) }
     }
 
     LaunchedEffect(currentUser?.uid) {
         if (currentUser != null) {
-            when (val sessionResult = verifyPersistedSession(isHindi = isHindiUi)) {
+            when (val sessionResult = verifyPersistedSession(isHindi = isHindiUi, context = appContextForAuth)) {
                 is SessionVerificationResult.Valid -> {
                     currentUser = sessionResult.user
                 }
@@ -459,7 +477,8 @@ fun ArushiApp(
             darkTheme = uiState.preferences.darkHudTheme,
             hudTheme = uiState.preferences.hudTheme,
         ) {
-            if (currentUser == null) {
+            val activeUser = currentUser
+            if (activeUser == null) {
                 if (showPreAuthPrivacy) {
                     PrivacyPolicyScreen(
                         appLanguage = uiState.preferences.appLanguage,
@@ -487,7 +506,7 @@ fun ArushiApp(
                     )
                 }
             } else {
-            val signedInUid = currentUser!!.uid
+            val signedInUid = activeUser.uid
             androidx.compose.runtime.key(signedInUid) {
             val cloudViewModel: CloudAccountViewModel = viewModel(
                 key = signedInUid,

@@ -81,7 +81,9 @@ fun AccountProfileScreen(
     val context = LocalContext.current
     val activityContext = hostActivity ?: context
     val scope = rememberCoroutineScope()
-    val credentialManager = remember(activityContext) { CredentialManager.create(activityContext) }
+    val credentialManager = remember(activityContext) {
+        runCatching { CredentialManager.create(activityContext) }.getOrNull()
+    }
     val hudAccents = LocalHudAccents.current
 
     val profile = (profileState as? CloudUiState.Success)?.data

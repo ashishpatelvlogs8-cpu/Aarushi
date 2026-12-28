@@ -132,7 +132,7 @@ class CloudAccountViewModel(
 
     init {
         viewModelScope.launch {
-            val user = Firebase.auth.currentUser
+            val user = runCatching { Firebase.auth.currentUser }.getOrNull()
             if (user != null && user.uid == userId) {
                 accountRepository.ensureUserProfile(user).onFailure { err ->
                     _actionState.value = _actionState.value.copy(

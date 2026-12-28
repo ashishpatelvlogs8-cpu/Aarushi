@@ -3,9 +3,11 @@ package com.example.data.preferences
 import android.content.Context
 import androidx.annotation.StringRes
 import androidx.datastore.core.DataStore
+import androidx.datastore.core.handlers.ReplaceFileCorruptionHandler
 import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
+import androidx.datastore.preferences.core.emptyPreferences
 import androidx.datastore.preferences.core.floatPreferencesKey
 import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.longPreferencesKey
@@ -18,7 +20,10 @@ import com.example.voice.WakeWordOfflineMode
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
 
-private val Context.voiceDataStore: DataStore<Preferences> by preferencesDataStore(name = "arushi_prefs")
+private val Context.voiceDataStore: DataStore<Preferences> by preferencesDataStore(
+    name = "arushi_prefs",
+    corruptionHandler = ReplaceFileCorruptionHandler { emptyPreferences() },
+)
 
 enum class AppLanguage(
     val languageCode: String,

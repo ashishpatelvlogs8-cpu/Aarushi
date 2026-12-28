@@ -109,10 +109,12 @@ class DeviceCommandEngine(
     }
 
     fun readTelemetry(): DeviceTelemetry {
-        val batteryIntent = context.registerReceiver(
-            null,
-            IntentFilter(Intent.ACTION_BATTERY_CHANGED),
-        )
+        val batteryIntent = runCatching {
+            context.registerReceiver(
+                null,
+                IntentFilter(Intent.ACTION_BATTERY_CHANGED),
+            )
+        }.getOrNull()
         val level = batteryIntent?.getIntExtra(BatteryManager.EXTRA_LEVEL, -1) ?: -1
         val scale = batteryIntent?.getIntExtra(BatteryManager.EXTRA_SCALE, 100) ?: 100
         val batteryPercent = if (level >= 0 && scale > 0) (level * 100) / scale else 100
@@ -121,25 +123,28 @@ class DeviceCommandEngine(
             status == BatteryManager.BATTERY_STATUS_FULL
 
         val networkLabel = resolveNetworkLabel()
-        val hasFlash = context.packageManager.hasSystemFeature(PackageManager.FEATURE_CAMERA_FLASH) &&
-            findFlashCameraId() != null
+        val hasFlash = runCatching {
+            context.packageManager.hasSystemFeature(PackageManager.FEATURE_CAMERA_FLASH) &&
+                findFlashCameraId() != null
+        }.getOrDefault(false)
 
-        val brand = Build.MANUFACTURER.replaceFirstChar {
+        val brand = Build.MANUFACTURER.orEmpty().replaceFirstChar {
             if (it.isLowerCase()) it.titlecase(Locale.getDefault()) else it.toString()
         }
 
         val wifiEnabled = runCatching { wifiManager?.isWifiEnabled }.getOrNull()
         val mediaVolumePercent = readStreamPercent(AudioManager.STREAM_MUSIC)
+        val speechAvailable = runCatching { SpeechRecognizer.isRecognitionAvailable(context) }.getOrDefault(false)
 
         return DeviceTelemetry(
             batteryPercent = batteryPercent,
             isCharging = isCharging,
             networkLabel = networkLabel,
-            deviceName = "$brand ${Build.MODEL}",
-            androidVersion = "Android ${Build.VERSION.RELEASE}",
+            deviceName = "$brand ${Build.MODEL.orEmpty()}".trim(),
+            androidVersion = "Android ${Build.VERSION.RELEASE.orEmpty()}".trim(),
             flashlightAvailable = hasFlash,
             isFlashlightOn = torchEnabled,
-            speechAvailable = SpeechRecognizer.isRecognitionAvailable(context),
+            speechAvailable = speechAvailable,
             wifiEnabled = wifiEnabled,
             mediaVolumePercent = mediaVolumePercent,
         )
@@ -155,16 +160,18 @@ class DeviceCommandEngine(
     }
 
     private fun resolveNetworkLabel(): String {
-        val cm = context.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
-            ?: return "Offline"
-        val activeNetwork = cm.activeNetwork ?: return "Offline"
-        val capabilities = cm.getNetworkCapabilities(activeNetwork) ?: return "Offline"
-        return when {
-            capabilities.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) -> "Wi-Fi"
-            capabilities.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR) -> "Cellular"
-            capabilities.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET) -> "Ethernet"
-            else -> "Connected"
-        }
+        return runCatching {
+            val cm = context.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
+                ?: return@runCatching "Offline"
+            val activeNetwork = cm.activeNetwork ?: return@runCatching "Offline"
+            val capabilities = cm.getNetworkCapabilities(activeNetwork) ?: return@runCatching "Offline"
+            when {
+                capabilities.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) -> "Wi-Fi"
+                capabilities.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR) -> "Cellular"
+                capabilities.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET) -> "Ethernet"
+                else -> "Connected"
+            }
+        }.getOrDefault("Offline")
     }
 
     fun toggleFlashlight(
