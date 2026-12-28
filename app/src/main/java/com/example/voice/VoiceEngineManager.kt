@@ -827,7 +827,7 @@ class VoiceEngineManager(
         val baseNormalized = normalizeForSpeech(rawText)
         val appendFollowUp = !followUpPromptText.isNullOrBlank() && shouldContinueFollowUpSession()
         val combined = if (appendFollowUp && baseNormalized.isNotBlank()) {
-            "$baseNormalized ${normalizeForSpeech(followUpPromptText!!)}".trim()
+            "$baseNormalized ${normalizeForSpeech(followUpPromptText)}".trim()
         } else {
             baseNormalized
         }

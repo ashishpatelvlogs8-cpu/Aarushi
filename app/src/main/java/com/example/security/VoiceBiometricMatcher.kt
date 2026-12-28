@@ -357,7 +357,7 @@ object VoiceBiometricMatcher {
         val finalScore = if (enrolled.medianPitchHz > 40f && candidate.medianPitchHz > 40f) {
             val semitoneRatio = abs(log10(candidate.medianPitchHz / enrolled.medianPitchHz) * 12f / log10(2f))
             // Smooth Gaussian falloff: ~1.0 at 0 semitones, ~0.88 at 2 semitones, ~0.35 at 6 semitones
-            val pitchAffinity = kotlin.math.exp(-(semitoneRatio * semitoneRatio) / 18f).toFloat()
+            val pitchAffinity = kotlin.math.exp(-(semitoneRatio * semitoneRatio) / 18f)
             (spectralAffinity * 0.78f + pitchAffinity * 0.22f).coerceIn(0f, 1f)
         } else {
             spectralAffinity

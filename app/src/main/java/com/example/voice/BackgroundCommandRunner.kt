@@ -377,13 +377,11 @@ class BackgroundCommandRunner(context: Context) {
                         targetIntent = openAppIntent,
                     )
                 } else if (deviceResult.appLaunchSucceeded == false && pendingLaunchIntent != null) {
-                    pendingLaunchIntent?.let { launchIntent ->
-                        postBackgroundActionNotification(
-                            title = appContext.getString(R.string.bg_action_ready_title),
-                            body = deviceResult.replyText,
-                            targetIntent = launchIntent,
-                        )
-                    }
+                    postBackgroundActionNotification(
+                        title = appContext.getString(R.string.bg_action_ready_title),
+                        body = deviceResult.replyText,
+                        targetIntent = pendingLaunchIntent,
+                    )
                 }
                 spokenResponseOverride = pipelineOutcome.verifiedSpokenReply
                 BackgroundExecutionOutcome(

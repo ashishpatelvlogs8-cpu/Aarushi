@@ -1295,8 +1295,9 @@ class WakeWordForegroundService : Service() {
                 var outcome: BackgroundExecutionOutcome? = null
                 try {
                     runCatching {
-                        outcome = backgroundRunner.executeCommand(commandText)
-                        val shortSnippet = outcome?.replyText?.lineSequence()?.firstOrNull()?.take(72).orEmpty()
+                        val execOutcome = backgroundRunner.executeCommand(commandText)
+                        outcome = execOutcome
+                        val shortSnippet = execOutcome.replyText.lineSequence().firstOrNull()?.take(72).orEmpty()
                         if (shortSnippet.isNotBlank() && !isDestroyed) {
                             updateNotification(subtitle = shortSnippet)
                         }

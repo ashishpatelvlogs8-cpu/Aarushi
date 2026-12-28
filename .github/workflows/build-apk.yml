@@ -151,7 +151,43 @@ jobs:
           if [[ ! -f "app/google-services.json" ]]; then
             echo "::warning::app/google-services.json is missing; Firebase features may not work in this APK."
           fi
-          gradle :app:assembleDebug --stacktrace --no-daemon --no-configuration-cache -Dorg.gradle.jvmargs="-Xmx3g -Dfile.encoding=UTF-8"
+
+          LOG_FILE="${RUNNER_TEMP}/gradle-build.log"
+          set +e
+          gradle :app:assembleDebug \
+            --no-daemon \
+            --no-configuration-cache \
+            --max-workers=2 \
+            -Dorg.gradle.jvmargs="-Xmx3g -Dfile.encoding=UTF-8" \
+            --console=plain \
+            --stacktrace 2>&1 | tee "${LOG_FILE}"
+          BUILD_EXIT=${PIPESTATUS[0]}
+          set -e
+
+          if [[ ${BUILD_EXIT} -ne 0 ]]; then
+            echo ""
+            echo "================ ROOT CAUSE SUMMARY ================"
+            SUMMARY_LINES="$(grep -nE '^(e:|ERROR:|FAILURE:|> Task .* FAILED|\* What went wrong:|Caused by:|Execution failed for task)' "${LOG_FILE}" | tail -n 30 || true)"
+            if [[ -n "${SUMMARY_LINES}" ]]; then
+              echo "${SUMMARY_LINES}"
+            else
+              tail -n 40 "${LOG_FILE}"
+            fi
+            echo "===================================================="
+
+            {
+              echo "### Debug APK Build Failed"
+              echo ""
+              echo "\`\`\`text"
+              if [[ -n "${SUMMARY_LINES}" ]]; then
+                echo "${SUMMARY_LINES}"
+              else
+                tail -n 40 "${LOG_FILE}"
+              fi
+              echo "\`\`\`"
+            } >> "${GITHUB_STEP_SUMMARY}"
+            exit "${BUILD_EXIT}"
+          fi
 
       - name: Verify debug APK
         shell: bash

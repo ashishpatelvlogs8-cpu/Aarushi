@@ -205,7 +205,7 @@ object UsageAnalyticsCalculator {
 
         // Include trailing USER message that didn't get an ARUSHI reply yet in topic classification
         if (lastUserCommand != null && !lastUserCommandWasPaired) {
-            val user = lastUserCommand!!
+            val user = lastUserCommand
             val isVoice = user.actionTag.equals("VOICE", ignoreCase = true)
             if (inputFilter == AnalyticsInputFilter.ALL || isVoice) {
                 val topic = classifyTopic(user.text, null)

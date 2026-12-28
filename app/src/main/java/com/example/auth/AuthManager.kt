@@ -12,7 +12,6 @@ import androidx.credentials.exceptions.GetCredentialCancellationException
 import androidx.credentials.exceptions.GetCredentialProviderConfigurationException
 import androidx.credentials.exceptions.GetCredentialUnsupportedException
 import androidx.credentials.exceptions.NoCredentialException
-import com.example.R
 import com.google.android.libraries.identity.googleid.GetGoogleIdOption
 import com.google.android.libraries.identity.googleid.GetSignInWithGoogleOption
 import com.google.android.libraries.identity.googleid.GoogleIdTokenCredential
@@ -373,10 +372,27 @@ fun resolveValidatedWebClientId(
     context: Context,
     isHindi: Boolean,
 ): Result<String> {
+    val resId = context.resources.getIdentifier(
+        "default_web_client_id",
+        "string",
+        context.packageName,
+    )
+    if (resId == 0) {
+        Log.e(AUTH_TAG, "default_web_client_id resource missing")
+        return Result.failure(
+            IllegalStateException(
+                if (isHindi) {
+                    "OAuth कॉन्फ़िगरेशन अधूरा है: google-services.json से default_web_client_id नहीं मिला।"
+                } else {
+                    "OAuth configuration missing: default_web_client_id not found from google-services.json."
+                },
+            ),
+        )
+    }
     val rawClientId = try {
-        context.getString(R.string.default_web_client_id).trim()
+        context.getString(resId).trim()
     } catch (e: Exception) {
-        Log.e(AUTH_TAG, "default_web_client_id resource missing", e)
+        Log.e(AUTH_TAG, "default_web_client_id resource unreadable", e)
         return Result.failure(
             IllegalStateException(
                 if (isHindi) {
