@@ -932,6 +932,7 @@ class DeviceCommandEngine(
                 intents = AndroidAppLauncher.buildCameraIntents(),
                 fallbackPackages = listOf(
                     "com.sec.android.app.camera",
+                    "com.vivo.camera",
                     "com.android.camera",
                     "com.android.camera2",
                 ),
@@ -998,14 +999,14 @@ class DeviceCommandEngine(
             LaunchAppTarget.MESSAGES -> appLauncher.launchSystemIntents(
                 appLabel = displayLabel,
                 intents = categoryIntents(Intent.CATEGORY_APP_MESSAGING),
-                fallbackPackages = listOf("com.google.android.apps.messaging"),
+                fallbackPackages = listOf("com.google.android.apps.messaging", "com.android.mms"),
                 onActivityLaunchAttempt = hook,
             )
 
             LaunchAppTarget.CONTACTS -> appLauncher.launchSystemIntents(
                 appLabel = displayLabel,
                 intents = categoryIntents(Intent.CATEGORY_APP_CONTACTS),
-                fallbackPackages = listOf("com.google.android.contacts"),
+                fallbackPackages = listOf("com.google.android.contacts", "com.android.contacts"),
                 onActivityLaunchAttempt = hook,
             )
 
@@ -1013,6 +1014,7 @@ class DeviceCommandEngine(
                 appLabel = displayLabel,
                 packages = listOf(
                     "com.google.android.apps.photos",
+                    "com.vivo.gallery",
                     "com.sec.android.gallery3d",
                     "com.miui.gallery",
                 ),
@@ -1148,7 +1150,11 @@ class DeviceCommandEngine(
 
             LaunchAppTarget.FILES -> appLauncher.launchKnownPackages(
                 appLabel = displayLabel,
-                packages = listOf("com.google.android.apps.nbu.files"),
+                packages = listOf(
+                    "com.google.android.apps.nbu.files",
+                    "com.vivo.filemanager",
+                    "com.android.filemanager",
+                ),
                 searchOrFallbackIntents = categoryIntents(Intent.CATEGORY_APP_FILES),
                 onActivityLaunchAttempt = hook,
             )
@@ -1156,14 +1162,19 @@ class DeviceCommandEngine(
             LaunchAppTarget.PHONE_DIALER -> appLauncher.launchSystemIntents(
                 appLabel = displayLabel,
                 intents = listOf(Intent(Intent.ACTION_DIAL)),
-                fallbackPackages = listOf("com.google.android.dialer"),
+                fallbackPackages = listOf("com.google.android.dialer", "com.android.dialer"),
                 onActivityLaunchAttempt = hook,
             )
 
             LaunchAppTarget.CLOCK -> appLauncher.launchSystemIntents(
                 appLabel = displayLabel,
                 intents = AndroidAppLauncher.buildClockIntents(),
-                fallbackPackages = listOf("com.google.android.deskclock", "com.android.deskclock"),
+                fallbackPackages = listOf(
+                    "com.google.android.deskclock",
+                    "com.android.BBKClock",
+                    "com.vivo.clock",
+                    "com.android.deskclock",
+                ),
                 onActivityLaunchAttempt = hook,
             )
 
@@ -1172,6 +1183,8 @@ class DeviceCommandEngine(
                 intents = categoryIntents(Intent.CATEGORY_APP_CALCULATOR),
                 fallbackPackages = listOf(
                     "com.google.android.calculator",
+                    "com.android.bbkcalculator",
+                    "com.vivo.calculator",
                     "com.sec.android.app.popupcalculator",
                     "com.miui.calculator",
                 ),
@@ -1181,7 +1194,7 @@ class DeviceCommandEngine(
             LaunchAppTarget.CALENDAR -> appLauncher.launchSystemIntents(
                 appLabel = displayLabel,
                 intents = categoryIntents(Intent.CATEGORY_APP_CALENDAR),
-                fallbackPackages = listOf("com.google.android.calendar"),
+                fallbackPackages = listOf("com.google.android.calendar", "com.bbk.calendar"),
                 onActivityLaunchAttempt = hook,
             )
 

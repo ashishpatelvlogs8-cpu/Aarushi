@@ -143,6 +143,11 @@
     <string name="bg_action_unlock_title">अरुशी सुरक्षा लॉक सक्रिय</string>
     <string name="bg_keepalive_badge">निरंतर बैकग्राउंड सेवा · ऐप हटाने पर भी चालू रहती है</string>
     <string name="bg_battery_btn">बैटरी सेटिंग्स (Unrestricted चुनें)</string>
+    <string name="bg_battery_status_unrestricted">बैटरी: Unrestricted (तैयार)</string>
+    <string name="bg_battery_status_restricted">बैटरी: सीमित (नीचे टैप करके चालू करें)</string>
+    <string name="bg_vivo_tip_title">Vivo / Funtouch OS स्मूथ मोड</string>
+    <string name="bg_vivo_tip_body">Vivo Y21 5G और Funtouch OS पर बिना रुके काम करने के लिए Autostart और High Background Power Consumption चालू करें।</string>
+    <string name="bg_vivo_settings_btn">Vivo बैकग्राउंड सेटिंग्स खोलें</string>
 
     <string name="shortcuts_row_title">त्वरित कमांड</string>
     <string name="shortcuts_customize_btn">बदलें</string>

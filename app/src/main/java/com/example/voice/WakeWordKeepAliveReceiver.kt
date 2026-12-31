@@ -13,6 +13,7 @@ import androidx.core.app.NotificationCompat
 import androidx.core.content.ContextCompat
 import com.example.MainActivity
 import com.example.R
+import com.example.device.AndroidAppLauncher
 
 class WakeWordKeepAliveReceiver : BroadcastReceiver() {
 
@@ -31,7 +32,13 @@ class WakeWordKeepAliveReceiver : BroadcastReceiver() {
         when (action) {
             ACTION_KEEPALIVE_REVIVE -> {
                 if (WakeWordServiceCoordinator.serviceState.value.isServiceRunning) return
-                val started = tryStartForegroundWakeService(appContext, config)
+                val canStartInBg = Build.VERSION.SDK_INT < Build.VERSION_CODES.S ||
+                    AndroidAppLauncher.isIgnoringBatteryOptimizations(appContext)
+                val started = if (canStartInBg) {
+                    tryStartForegroundWakeService(appContext, config)
+                } else {
+                    false
+                }
                 if (!started) {
                     postTapToResumeNotification(appContext, config.wakePhrase)
                 }
@@ -39,9 +46,9 @@ class WakeWordKeepAliveReceiver : BroadcastReceiver() {
 
             Intent.ACTION_BOOT_COMPLETED,
             Intent.ACTION_MY_PACKAGE_REPLACED -> {
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.VANILLA_ICE_CREAM) {
-                    // Android 15 restricts starting microphone FGS directly from BOOT_COMPLETED;
-                    // show a one-tap notification to re-arm Arushi immediately.
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+                    // Android 14+ restricts starting microphone FGS directly from BOOT_COMPLETED;
+                    // show a one-tap notification to re-arm Arushi cleanly on Vivo / Funtouch OS.
                     postTapToResumeNotification(appContext, config.wakePhrase)
                 } else {
                     val started = tryStartForegroundWakeService(appContext, config)
@@ -75,14 +82,16 @@ class WakeWordKeepAliveReceiver : BroadcastReceiver() {
     ) {
         val nm = context.getSystemService(NotificationManager::class.java) ?: return
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            val channel = NotificationChannel(
-                RESUME_CHANNEL_ID,
-                context.getString(R.string.wake_resume_channel_name),
-                NotificationManager.IMPORTANCE_DEFAULT,
-            ).apply {
-                description = context.getString(R.string.wake_resume_channel_desc)
+            runCatching {
+                val channel = NotificationChannel(
+                    RESUME_CHANNEL_ID,
+                    context.getString(R.string.wake_resume_channel_name),
+                    NotificationManager.IMPORTANCE_DEFAULT,
+                ).apply {
+                    description = context.getString(R.string.wake_resume_channel_desc)
+                }
+                nm.createNotificationChannel(channel)
             }
-            nm.createNotificationChannel(channel)
         }
 
         val launchIntent = Intent(context, MainActivity::class.java).apply {

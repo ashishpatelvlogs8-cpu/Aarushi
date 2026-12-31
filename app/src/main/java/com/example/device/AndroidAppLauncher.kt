@@ -388,6 +388,14 @@ class AndroidAppLauncher(private val context: Context) {
                 .getOrDefault(false)
         }
 
+        fun isVivoFamilyDevice(
+            manufacturer: String = Build.MANUFACTURER.orEmpty(),
+            brand: String = Build.BRAND.orEmpty(),
+        ): Boolean {
+            val combined = "${manufacturer.lowercase(Locale.ROOT)} ${brand.lowercase(Locale.ROOT)}"
+            return combined.contains("vivo") || combined.contains("iqoo")
+        }
+
         fun buildBatteryOptimizationSettingsIntent(context: Context): Intent {
             val ignoreIntent = Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS).apply {
                 addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
@@ -401,6 +409,51 @@ class AndroidAppLauncher(private val context: Context) {
             ).apply {
                 addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
             }
+        }
+
+        /**
+         * Ordered background power / autostart settings candidates tailored for Vivo Y21 5G
+         * (Funtouch OS / OriginOS) with safe fallbacks to standard Android battery and app info screens.
+         */
+        fun buildOemBackgroundSettingsIntents(
+            context: Context,
+            isVivo: Boolean = isVivoFamilyDevice(),
+        ): List<Intent> {
+            val intents = mutableListOf<Intent>()
+            if (isVivo) {
+                val vivoComponents = listOf(
+                    "com.vivo.permissionmanager" to "com.vivo.permissionmanager.activity.BgStartUpManagerActivity",
+                    "com.iqoo.secure" to "com.iqoo.secure.ui.phoneoptimize.BgStartUpManager",
+                    "com.iqoo.secure" to "com.iqoo.secure.ui.phoneoptimize.AddWhiteListActivity",
+                )
+                vivoComponents.forEach { (pkg, cls) ->
+                    intents += Intent().apply {
+                        setClassName(pkg, cls)
+                        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                    }
+                }
+            }
+            intents += Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS).apply {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            intents += Intent(
+                Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                Uri.fromParts("package", context.packageName, null),
+            ).apply {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            return intents
+        }
+
+        fun openOemBackgroundSettings(context: Context): Boolean {
+            buildOemBackgroundSettingsIntents(context).forEach { candidate ->
+                val opened = runCatching {
+                    context.startActivity(candidate)
+                    true
+                }.getOrDefault(false)
+                if (opened) return true
+            }
+            return false
         }
 
         fun isAppInForeground(context: Context): Boolean {

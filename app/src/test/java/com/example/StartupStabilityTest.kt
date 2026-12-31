@@ -1,7 +1,7 @@
 package com.example
 
 import android.content.Context
-import android.database.sqlite.SQLiteDatabase
+import android.provider.Settings
 import androidx.room.Room
 import androidx.sqlite.db.SupportSQLiteDatabase
 import androidx.sqlite.db.SupportSQLiteOpenHelper
@@ -17,6 +17,7 @@ import com.example.auth.onGoogleSignInClicked
 import com.example.auth.verifyPersistedSession
 import com.example.data.local.ArushiDatabase
 import com.example.data.local.ArushiLocalRepository
+import com.example.device.AndroidAppLauncher
 import com.example.device.DailyReminderScheduler
 import com.example.device.DeviceCommandEngine
 import com.google.firebase.FirebaseApp
@@ -178,5 +179,26 @@ class StartupStabilityTest {
         } finally {
             db.close()
         }
+    }
+
+    @Test
+    fun `isVivoFamilyDevice matches Vivo and iQOO devices accurately`() {
+        assertTrue(AndroidAppLauncher.isVivoFamilyDevice(manufacturer = "vivo", brand = "vivo"))
+        assertTrue(AndroidAppLauncher.isVivoFamilyDevice(manufacturer = "Vivo", brand = "V2140"))
+        assertTrue(AndroidAppLauncher.isVivoFamilyDevice(manufacturer = "BBK", brand = "iQOO"))
+        assertFalse(AndroidAppLauncher.isVivoFamilyDevice(manufacturer = "samsung", brand = "samsung"))
+    }
+
+    @Test
+    fun `buildOemBackgroundSettingsIntents prioritizes Vivo Funtouch managers and always includes fallbacks`() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val vivoIntents = AndroidAppLauncher.buildOemBackgroundSettingsIntents(context, isVivo = true)
+        assertEquals("com.vivo.permissionmanager", vivoIntents.first().component?.packageName)
+        assertTrue(vivoIntents.any { it.action == Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS })
+        assertEquals(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, vivoIntents.last().action)
+
+        val genericIntents = AndroidAppLauncher.buildOemBackgroundSettingsIntents(context, isVivo = false)
+        assertEquals(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS, genericIntents.first().action)
+        assertEquals(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, genericIntents.last().action)
     }
 }

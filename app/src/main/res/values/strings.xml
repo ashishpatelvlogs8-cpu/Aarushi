@@ -143,6 +143,11 @@
     <string name="bg_action_unlock_title">Arushi Security Locked</string>
     <string name="bg_keepalive_badge">Persistent Keep-Alive · Active even after closing app</string>
     <string name="bg_battery_btn">App Battery Settings (Unrestricted)</string>
+    <string name="bg_battery_status_unrestricted">Battery: Unrestricted (ready)</string>
+    <string name="bg_battery_status_restricted">Battery: Optimized (tap below to keep active)</string>
+    <string name="bg_vivo_tip_title">Vivo / Funtouch OS Smooth Mode</string>
+    <string name="bg_vivo_tip_body">For smooth background voice on Vivo Y21 5G &amp; Funtouch OS, allow Autostart and High Background Power Consumption.</string>
+    <string name="bg_vivo_settings_btn">Open Vivo Background Settings</string>
 
     <string name="shortcuts_row_title">Quick Commands</string>
     <string name="shortcuts_customize_btn">Customize</string>

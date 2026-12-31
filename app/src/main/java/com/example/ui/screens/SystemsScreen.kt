@@ -715,6 +715,24 @@ fun SystemsScreen(
                                         style = MaterialTheme.typography.labelMedium,
                                         color = hudAccents.onlineEmerald,
                                     )
+                                    val isBatteryUnrestricted = remember(state.wakeWordState.isServiceRunning) {
+                                        AndroidAppLauncher.isIgnoringBatteryOptimizations(appContext)
+                                    }
+                                    Text(
+                                        text = stringResource(
+                                            if (isBatteryUnrestricted) {
+                                                R.string.bg_battery_status_unrestricted
+                                            } else {
+                                                R.string.bg_battery_status_restricted
+                                            },
+                                        ),
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = if (isBatteryUnrestricted) {
+                                            hudAccents.onlineEmerald
+                                        } else {
+                                            hudAccents.processingAmber
+                                        },
+                                    )
                                     OutlinedButton(
                                         onClick = {
                                             val settingsIntent = AndroidAppLauncher.buildBatteryOptimizationSettingsIntent(appContext)
@@ -726,6 +744,42 @@ fun SystemsScreen(
                                             .testTag("open_battery_settings_button"),
                                     ) {
                                         Text(stringResource(R.string.bg_battery_btn))
+                                    }
+                                    if (AndroidAppLauncher.isVivoFamilyDevice()) {
+                                        Surface(
+                                            shape = RoundedCornerShape(10.dp),
+                                            color = MaterialTheme.colorScheme.surface.copy(alpha = 0.72f),
+                                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.5f)),
+                                        ) {
+                                            Column(
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .padding(10.dp),
+                                                verticalArrangement = Arrangement.spacedBy(8.dp),
+                                            ) {
+                                                Text(
+                                                    text = stringResource(R.string.bg_vivo_tip_title),
+                                                    style = MaterialTheme.typography.labelLarge,
+                                                    color = MaterialTheme.colorScheme.onSurface,
+                                                )
+                                                Text(
+                                                    text = stringResource(R.string.bg_vivo_tip_body),
+                                                    style = MaterialTheme.typography.bodySmall,
+                                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                )
+                                                OutlinedButton(
+                                                    onClick = {
+                                                        AndroidAppLauncher.openOemBackgroundSettings(appContext)
+                                                    },
+                                                    modifier = Modifier
+                                                        .fillMaxWidth()
+                                                        .minimumInteractiveComponentSize()
+                                                        .testTag("open_vivo_background_settings_button"),
+                                                ) {
+                                                    Text(stringResource(R.string.bg_vivo_settings_btn))
+                                                }
+                                            }
+                                        }
                                     }
                                 }
 
